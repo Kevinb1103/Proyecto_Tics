@@ -3,9 +3,9 @@
 #include <WiFiUdp.h>
 
 const int MPU_ADDR = 0x68;
-const char* ssid = "fh_500e50"; 
-const char* password = "wlanaff1af";
-const char* udpAddress = "192.168.1.29"; // Tu IP
+const char* ssid = "LOQ 15IAX9"; 
+const char* password = "151532cc";
+const char* udpAddress = "192.168.137.1"; // IP fija interna del Hotspot de Windows
 const int udpPort = 5000;
 
 WiFiUDP udp;
@@ -30,9 +30,12 @@ void setup() {
   Wire.endTransmission(true);
 
   WiFi.begin(ssid, password);
+  Serial.print("Conectando al Hotspot del Notebook");
   while (WiFi.status() != WL_CONNECTED) {
     delay(500);
+    Serial.print(".");
   }
+  Serial.println("\nConectado! IP del ESP32: " + WiFi.localIP().toString());
   
   datos.nodo_id = 1; // ID fijo de este nodo
 }
@@ -56,7 +59,7 @@ void loop() {
   
   datos.tiempo = millis();
 
-  // Disparamos el paquete binario
+  // Disparamos directo a la IP fija de la zona móvil de Windows
   udp.beginPacket(udpAddress, udpPort);
   udp.write((uint8_t*)&datos, sizeof(datos));
   udp.endPacket();
