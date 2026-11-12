@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Monitoreo biomecánico IoT</title>
+  <meta name="description" content="Bandas elásticas con sensores inerciales que evalúan la técnica de cada repetición en tiempo real y alertan cuando se rompe.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <header class="site-header">
+    <div class="site-header__inner">
+      <div class="brand">
+        <span class="brand__dot" aria-hidden="true"></span>
+        <span>Monitoreo biomecánico IoT</span>
+      </div>
+      <nav class="site-nav" aria-label="Secciones">
+        <a href="#problema">Problema</a>
+        <a href="#como">Cómo funciona</a>
+        <a href="#arquitectura">Arquitectura</a>
+        <a href="#ventajas">Ventajas</a>
+        <a href="#equipo">Equipo</a>
+        <a href="#contacto">Contacto</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+
+    <!-- Hero -->
+    <section class="hero">
+      <div class="hero__copy">
+        <p class="eyebrow">Feria de Proyectos 2026 · Universidad Diego Portales</p>
+        <h1 class="title-xl">La técnica de cada repetición, medida en tiempo real.</h1>
+        <p class="hero__lead">Bandas elásticas con sensores inerciales que comparan tu movimiento contra una repetición patrón y avisan con una alerta sonora cuando la técnica se rompe. Sin laboratorio y a bajo costo.</p>
+        <div class="btn-group">
+          <a class="btn btn--primary" href="#como">Ver cómo funciona</a>
+          <a class="btn btn--ghost" href="#contacto">Hablar con el equipo</a>
+        </div>
+      </div>
+
+      <figure class="chart">
+        <div class="chart__header">
+          <span>Ángulo de flexión · 3 repeticiones</span>
+          <span>tolerancia ±10°</span>
+        </div>
+        <svg viewBox="0 0 520 250" role="img" aria-label="Gráfico ilustrativo: la curva del movimiento sigue al patrón en dos repeticiones y en la tercera queda fuera de la tolerancia, lo que gatilla una alerta">
+          <line class="grid-line" x1="10" y1="200" x2="510" y2="200" stroke-width="1"></line>
+          <line class="grid-line" x1="10" y1="135" x2="510" y2="135" stroke-width="1"></line>
+          <line class="grid-line" x1="10" y1="70" x2="510" y2="70" stroke-width="1"></line>
+          <path class="pattern-band" d="M10,200 C50,200 55,70 95,70 C135,70 140,200 180,200 C220,200 225,70 265,70 C305,70 310,200 350,200 C390,200 395,70 435,70 C475,70 480,200 510,200" fill="none" stroke-width="34" stroke-linecap="round"></path>
+          <path class="pattern-line" d="M10,200 C50,200 55,70 95,70 C135,70 140,200 180,200 C220,200 225,70 265,70 C305,70 310,200 350,200 C390,200 395,70 435,70 C475,70 480,200 510,200" fill="none" stroke-width="2" stroke-dasharray="6 6"></path>
+          <path class="live-line" d="M10,202 C50,202 57,76 97,76 C137,76 142,198 182,198 C222,198 227,64 267,64 C307,64 312,202 352,202 C392,202 397,118 437,118 C477,118 482,200 510,200" fill="none" stroke-width="3" stroke-linecap="round"></path>
+          <circle class="alert-dot" cx="437" cy="118" r="7" stroke-width="3"></circle>
+          <text class="alert-text" x="437" y="150" text-anchor="middle">alerta: rango incompleto</text>
+          <text x="95" y="238" text-anchor="middle">rep 1</text>
+          <text x="265" y="238" text-anchor="middle">rep 2</text>
+          <text x="435" y="238" text-anchor="middle">rep 3</text>
+        </svg>
+        <figcaption class="chart__legend">
+          <span><span class="swatch swatch--pattern" aria-hidden="true"></span>Repetición patrón</span>
+          <span><span class="swatch swatch--live" aria-hidden="true"></span>Movimiento actual</span>
+          <span>Gráfico ilustrativo</span>
+        </figcaption>
+      </figure>
+    </section>
+
+    <!-- Problema -->
+    <section id="problema" class="section section--alt">
+      <div class="container">
+        <div class="section-intro">
+          <p class="eyebrow">El problema</p>
+          <h2 class="title-lg">Hoy la técnica se evalúa a ojo.</h2>
+          <p>Una mala ejecución en ejercicios de fuerza aumenta el riesgo de lesión y reduce la eficacia del entrenamiento, pero medirla con precisión sigue estando fuera del alcance de un gimnasio o centro de rehabilitación común.</p>
+        </div>
+        <div class="row">
+          <article class="card">
+            <h3 class="title-md">Evaluación subjetiva</h3>
+            <p>La postura y el rango de movimiento dependen de la observación visual del kinesiólogo o entrenador, difícil de cuantificar.</p>
+          </article>
+          <article class="card">
+            <h3 class="title-md">Riesgo de lesión</h3>
+            <p>Las desviaciones que ocurren durante la repetición sobrecargan las articulaciones y suelen pasar desapercibidas.</p>
+          </article>
+          <article class="card">
+            <h3 class="title-md">Sistemas inaccesibles</h3>
+            <p>Los equipos de análisis biomecánico de precisión cuestan decenas de miles de dólares y requieren un laboratorio.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Cómo funciona -->
+    <section id="como" class="section">
+      <div class="container">
+        <div class="section-intro">
+          <p class="eyebrow">Cómo funciona</p>
+          <h2 class="title-lg">Cuatro pasos, sin mirar una pantalla bajo carga.</h2>
+        </div>
+        <ol class="row">
+          <li class="step">
+            <span class="step__number">01</span>
+            <h3 class="title-md">Fija los nodos</h3>
+            <p>Las bandas elásticas se ajustan a los segmentos del cuerpo que participan en el ejercicio, por ejemplo muslo y pierna.</p>
+          </li>
+          <li class="step">
+            <span class="step__number">02</span>
+            <h3 class="title-md">Calibra</h3>
+            <p>Dos segundos en reposo bastan para eliminar el sesgo de los sensores antes de empezar.</p>
+          </li>
+          <li class="step">
+            <span class="step__number">03</span>
+            <h3 class="title-md">Graba el patrón</h3>
+            <p>El profesional registra una repetición correcta para esa persona y define la tolerancia permitida.</p>
+          </li>
+          <li class="step">
+            <span class="step__number">04</span>
+            <h3 class="title-md">Entrena con alerta</h3>
+            <p>Si el movimiento se sale de la tolerancia suena una alerta inmediata. Al terminar la serie, la interfaz muestra cada repetición frente al patrón.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Qué mide -->
+    <section id="mide" class="section section--alt">
+      <div class="split">
+        <div class="split__intro">
+          <p class="eyebrow">Qué mide</p>
+          <h2 class="title-lg">Los errores que cuesta ver a simple vista.</h2>
+          <p>La sentadilla es solo el ejemplo: el sistema está pensado para cualquier ejercicio, con un patrón propio por persona y por movimiento.</p>
+        </div>
+        <ul class="row split__content">
+          <li class="card">
+            <h3 class="title-md">Profundidad</h3>
+            <p>Ángulo de flexión de rodilla y cadera: rango completo o incompleto.</p>
+          </li>
+          <li class="card">
+            <h3 class="title-md">Valgo de rodilla</h3>
+            <p>Desplazamiento de las rodillas hacia adentro durante el movimiento.</p>
+          </li>
+          <li class="card">
+            <h3 class="title-md">Inclinación del tronco</h3>
+            <p>Ángulo del tronco respecto de la vertical.</p>
+          </li>
+          <li class="card">
+            <h3 class="title-md">Tiempo bajo tensión</h3>
+            <p>Duración de cada repetición y su evolución en la serie, para estimar la fatiga.</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Arquitectura -->
+    <section id="arquitectura" class="section">
+      <div class="container">
+        <div class="section-intro">
+          <p class="eyebrow">Arquitectura</p>
+          <h2 class="title-lg">Del sensor a la alerta en tres capas.</h2>
+        </div>
+        <div class="pipeline">
+          <div class="card">
+            <span class="label">CAPTURA</span>
+            <h3 class="title-md">Nodos en bandas</h3>
+            <p>ESP32-C3 Super Mini con sensor inercial MPU6050 de 6 ejes, alimentado por batería LiPo.</p>
+          </div>
+          <div class="pipeline__link">UDP · Wi-Fi</div>
+          <div class="card">
+            <span class="label">PROCESAMIENTO</span>
+            <h3 class="title-md">Servidor local</h3>
+            <p>Python con asyncio y FastAPI: filtra la orientación, calcula el ángulo articular y lo compara con el patrón. PostgreSQL guarda pacientes, patrones y sesiones.</p>
+          </div>
+          <div class="pipeline__link">WebSocket</div>
+          <div class="card">
+            <span class="label">VISUALIZACIÓN</span>
+            <h3 class="title-md">Interfaz web</h3>
+            <p>Gráficos en vivo con Chart.js y alerta sonora generada en el navegador, sin instalar nada.</p>
+          </div>
+        </div>
+        <div class="section-intro">
+          <dl class="stats">
+            <div>
+              <dt>Frecuencia de muestreo</dt>
+              <dd>100 Hz</dd>
+            </div>
+            <div>
+              <dt>Latencia hasta la alerta</dt>
+              <dd>&lt; 200 ms</dd>
+            </div>
+            <div>
+              <dt>Tolerancia inicial, ajustable</dt>
+              <dd>±10°</dd>
+            </div>
+            <div>
+              <dt>Nodos simultáneos</dt>
+              <dd>hasta 4</dd>
+            </div>
+          </dl>
+          <p class="muted">Metas de diseño del prototipo.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Para quién -->
+    <section id="quien" class="section section--alt">
+      <div class="container">
+        <div class="section-intro">
+          <p class="eyebrow">Para quién</p>
+          <h2 class="title-lg">Un dato objetivo para quien corrige y un aviso para quien levanta.</h2>
+        </div>
+        <div class="row">
+          <article class="step">
+            <h3 class="title-md">Kinesiólogos y rehabilitación</h3>
+            <p>Patrón personalizado por paciente, historial de sesiones y métricas para seguir la evolución.</p>
+          </article>
+          <article class="step">
+            <h3 class="title-md">Entrenadores y gimnasios</h3>
+            <p>Desviaciones angulares graficadas por repetición para revisar la serie apenas termina.</p>
+          </article>
+          <article class="step">
+            <h3 class="title-md">Deportistas</h3>
+            <p>Retroalimentación sonora instantánea que permite corregir sin desviar la mirada.</p>
+          </article>
+        </div>
+        <p class="callout">Requerimientos, alcance y métricas validados en dos reuniones con un kinesiólogo como contraparte técnica.</p>
+      </div>
+    </section>
+
+    <!-- Ventajas -->
+    <section id="ventajas" class="section">
+      <div class="container">
+        <div class="section-intro">
+          <p class="eyebrow">Ventajas</p>
+          <h2 class="title-lg">Precisión de laboratorio al alcance de un gimnasio.</h2>
+          <p>Hoy hay que elegir entre sistemas clínicos inalcanzables y dispositivos que no miden la postura. Este sistema cubre ese espacio.</p>
+        </div>
+        <div class="row">
+          <article class="card">
+            <span class="label">ALTERNATIVA</span>
+            <h3 class="title-md">Sistemas de laboratorio</h3>
+            <p>Muy precisos, pero cuestan decenas de miles de dólares y exigen un entorno controlado y licencias de software complejas.</p>
+          </article>
+          <article class="card">
+            <span class="label">ALTERNATIVA</span>
+            <h3 class="title-md">Dispositivos de velocidad</h3>
+            <p>Portátiles y comerciales, pero solo miden la velocidad del levantamiento: no ven ángulos articulares ni la calidad de la postura.</p>
+          </article>
+          <article class="card card--featured">
+            <span class="label label--accent">NUESTRO SISTEMA</span>
+            <h3 class="title-md">Bandas con sensores</h3>
+            <p>Ángulos articulares en tiempo real, alerta sonora al romper la técnica, portátil, de bajo costo y visible desde cualquier navegador.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Cómo se ofrece -->
+    <section id="oferta" class="section section--alt">
+      <div class="container">
+        <div class="section-intro">
+          <p class="eyebrow">Cómo se ofrece</p>
+          <h2 class="title-lg">Un kit para empezar y software que crece con tu centro.</h2>
+        </div>
+        <div class="row">
+          <article class="step">
+            <h3 class="title-md">Kit de nodos</h3>
+            <p>De 2 a 4 nodos inalámbricos con sus bandas elásticas, en una compra única.</p>
+          </article>
+          <article class="step">
+            <h3 class="title-md">Software para centros</h3>
+            <p>Suscripción mensual con historial de pacientes, reportes y patrones guardados, con actualizaciones incluidas.</p>
+          </article>
+          <article class="step">
+            <h3 class="title-md">Arriendo y capacitación</h3>
+            <p>Kits en arriendo para eventos o evaluaciones puntuales, y capacitación inicial en el centro.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Equipo -->
+    <section id="equipo" class="section">
+      <div class="container">
+        <div class="section-intro">
+          <p class="eyebrow">Equipo</p>
+          <h2 class="title-lg">Quiénes lo construimos.</h2>
+        </div>
+        <div class="row">
+          <article class="card member">
+            <h3 class="title-md">Martín Urizar</h3>
+            <p>Firmware de los ESP32-C3, comunicación I2C y Wi-Fi, integración de hardware.</p>
+            <a href="mailto:martin.urizar@mail.udp.cl">martin.urizar@mail.udp.cl</a>
+          </article>
+          <article class="card member">
+            <h3 class="title-md">Ignacio Meneses</h3>
+            <p>Servidor central, algoritmos de orientación y base de datos.</p>
+            <a href="mailto:ignacio.meneses@mail.udp.cl">ignacio.meneses@mail.udp.cl</a>
+          </article>
+          <article class="card member">
+            <h3 class="title-md">Kevin Bello</h3>
+            <p>Interfaz web de monitoreo, alertas sonoras y empaquetado de los nodos.</p>
+            <a href="mailto:kevin.bello@mail.udp.cl">kevin.bello@mail.udp.cl</a>
+          </article>
+        </div>
+        <p>Profesor guía: Jorge Elliott.</p>
+      </div>
+    </section>
+
+    <!-- Contacto -->
+    <section id="contacto" class="section section--alt">
+      <div class="cta">
+        <h2 class="cta__title">¿Quieres probarlo en tu centro o gimnasio?</h2>
+        <p class="cta__lead">Escríbenos y coordinamos una demostración con las bandas.</p>
+        <div class="btn-group">
+          <a class="btn btn--primary" href="mailto:ignacio.meneses@mail.udp.cl,martin.urizar@mail.udp.cl,kevin.bello@mail.udp.cl">Escribir al equipo</a>
+          <a class="btn btn--ghost" href="#como">Volver a cómo funciona</a>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="site-footer">
+    <div class="site-footer__inner">
+      <span>Proyecto en TICs I · Segundo semestre 2026</span>
+      <span>Escuela de Informática y Telecomunicaciones · Universidad Diego Portales</span>
+    </div>
+  </footer>
+
+</body>
+</html>
