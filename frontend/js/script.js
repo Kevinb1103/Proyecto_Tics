@@ -243,6 +243,8 @@ function actualizarTelemetriaEnVivo(anguloActual, anguloPatron) {
     const desviacion = Math.abs(anguloActual - anguloPatron);
     const keyMetrica = document.getElementById("selectMetricaBiomecanica").value;
     const config = CONFIGURACION_METRICAS[keyMetrica];
+    const tol = (typeof toleranciaAngular !== 'undefined') ? toleranciaAngular : 10;
+    actualizarAvatarDesdeAngulo(anguloActual, anguloPatron, tol);
 
     // Desplazar ventana de datos en el gráfico
     telemetryChart.data.datasets[0].data.push(anguloActual);
@@ -594,4 +596,113 @@ function cerrarModalReporte() {
 // Intentar conexión silenciosa con el backend al cargar el DOM
 document.addEventListener("DOMContentLoaded", () => {
     conectarWebSocketServidor();
+});
+
+/* ============================================================================
+ * VISUALIZADOR BIOMECÁNICO 2D (CANVAS)
+ * ============================================================================ */
+function dibujarCuerpo(ctx, angTibiaDeg, angFemurDeg, color, esFantasma = false) {
+    const radTibia = (angTibiaDeg * Math.PI) / 180;
+    const radFemur = (angFemurDeg * Math.PI) / 180;
+
+    const L_tibia = 75;
+    const L_femur = 80;
+    const L_torso = 85;
+
+    // 1. Punto fijo: Tobillo en el suelo
+    const tobillo = { x: 150, y: 280 };
+
+    // 2. Rodilla (Tibia)
+    const rodilla = {
+        x: tobillo.x + L_tibia * Math.sin(radTibia),
+        y: tobillo.y - L_tibia * Math.cos(radTibia)
+    };
+
+    // 3. Cadera (Fémur)
+    const cadera = {
+        x: rodilla.x - L_femur * Math.sin(radFemur),
+        y: rodilla.y - L_femur * Math.cos(radFemur)
+    };
+
+    // 4. Hombro (compensación natural del torso)
+    const inclinacionTorso = radFemur * 0.45;
+    const hombro = {
+        x: cadera.x + L_torso * Math.sin(inclinacionTorso),
+        y: cadera.y - L_torso * Math.cos(inclinacionTorso)
+    };
+
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = esFantasma ? 6 : 10;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (esFantasma) ctx.setLineDash([6, 6]);
+
+    // Pie, pierna, muslo y torso
+    ctx.beginPath();
+    ctx.moveTo(tobillo.x - 10, tobillo.y);
+    ctx.lineTo(tobillo.x + 22, tobillo.y);
+    ctx.moveTo(tobillo.x, tobillo.y);
+    ctx.lineTo(rodilla.x, rodilla.y);
+    ctx.lineTo(cadera.x, cadera.y);
+    ctx.lineTo(hombro.x, hombro.y);
+    ctx.stroke();
+
+    // Brazo extendido
+    ctx.lineWidth = esFantasma ? 4 : 6;
+    ctx.beginPath();
+    ctx.moveTo(hombro.x, hombro.y + 8);
+    ctx.lineTo(hombro.x + 55, hombro.y + 15);
+    ctx.stroke();
+
+    // Cabeza
+    ctx.beginPath();
+    ctx.arc(hombro.x + 4, hombro.y - 22, 14, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Punto azul en la articulación de la rodilla
+    if (!esFantasma) {
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.arc(rodilla.x, rodilla.y, 5, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    ctx.restore();
+}
+
+function actualizarAvatarDesdeAngulo(anguloActual, anguloPatron, tolerancia = 10) {
+    const canvas = document.getElementById('avatarCanvas');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+
+    const ref = (typeof anguloPatron === 'number') ? anguloPatron : anguloActual;
+    const hayError = Math.abs(anguloActual - ref) > tolerancia;
+
+    // Limpiar lienzo y dibujar suelo
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(30, 285);
+    ctx.lineTo(270, 285);
+    ctx.stroke();
+
+    // Convertir ángulo de flexión a inclinación de tibia y fémur
+    const tibiaPatron = ref * 0.32;
+    const femurPatron = ref * 0.85;
+    const tibiaActual = anguloActual * 0.32;
+    const femurActual = anguloActual * 0.85;
+
+    // 1. Sombra del patrón ideal
+    dibujarCuerpo(ctx, tibiaPatron, femurPatron, 'rgba(148, 163, 184, 0.35)', true);
+
+    // 2. Usuario en vivo (verde = postura correcta, rojo = fuera de tolerancia)
+    const colorUsuario = hayError ? '#ef4444' : '#10b981';
+    dibujarCuerpo(ctx, tibiaActual, femurActual, colorUsuario, false);
+
+}
+// 2. Para que el muñeco 2D aparezca siempre de pie antes de apretar el simulaciion
+window.addEventListener('DOMContentLoaded', () => {
+  actualizarAvatarDesdeAngulo(5, 5, 10);
 });
