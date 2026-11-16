@@ -34,6 +34,9 @@
                 <span id="statusDot" class="status-dot dot-offline"></span>
                 <span id="statusText">Servidor Offline</span>
             </span>
+            <button id="btnControlSerie" class="btn btn-emerald" onclick="toggleSerieReal()">
+                Iniciar Serie
+            </button>
             <button id="btnSimular" class="btn btn-indigo" onclick="toggleSimulacion()">
                 Activar Simulación
             </button>
@@ -187,16 +190,30 @@
                     <div id="nodoCard1" class="node-card">
                         <div class="node-header">
                             <div>
-                                <span class="node-title">Nodo 1: Muslo</span>
-                                <span class="node-meta">ESP32-C3 | Segmento Proximal</span>
+                                <span class="node-title">Nodo 1: Segmento Proximal (Muslo / Brazo)</span>
+                                <span class="node-meta">ESP32-S3 Super Mini + MPU6050</span>
                             </div>
-                            <span id="nodoBadge1" class="badge badge-online">ONLINE</span>
+                            <span id="nodoBadge1" class="badge badge-neutral">OFFLINE</span>
                         </div>
                         <div class="node-stats">
-                            <div class="stat-row"><span>Batería:</span> <strong>3.95 V (90%)</strong></div>
-                            <div class="stat-row"><span>Pérdida UDP:</span> <strong class="text-emerald">0.8%</strong>
+                            <div class="stat-row"><span>Dirección IP:</span> <strong id="nodoIp1">Sin conexión</strong></div>
+                            <div class="stat-row"><span>Ángulo Nodo 1:</span> <strong id="nodoAng1" class="text-emerald">0.0°</strong></div>
+                            <div class="stat-row"><span>Frecuencia UDP:</span> <strong id="nodoFreq1">0 Hz (Esperando)</strong></div>
+                        </div>
+                    </div>
+
+                    <div id="nodoCard2" class="node-card">
+                        <div class="node-header">
+                            <div>
+                                <span class="node-title">Nodo 2: Segmento Distal (Tibia / Antebrazo)</span>
+                                <span class="node-meta">ESP32-S3 Super Mini + MPU6050</span>
                             </div>
-                            <div class="stat-row"><span>Latencia:</span> <strong>110 ms</strong></div>
+                            <span id="nodoBadge2" class="badge badge-neutral">OFFLINE</span>
+                        </div>
+                        <div class="node-stats">
+                            <div class="stat-row"><span>Dirección IP:</span> <strong id="nodoIp2">Sin conexión</strong></div>
+                            <div class="stat-row"><span>Ángulo Nodo 2:</span> <strong id="nodoAng2" class="text-emerald">0.0°</strong></div>
+                            <div class="stat-row"><span>Frecuencia UDP:</span> <strong id="nodoFreq2">0 Hz (Esperando)</strong></div>
                         </div>
                     </div>
 

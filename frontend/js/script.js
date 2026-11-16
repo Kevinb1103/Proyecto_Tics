@@ -93,11 +93,11 @@ function conectarWebSocketServidor() {
 
         websocketCliente.onmessage = (event) => {
             const payload = JSON.parse(event.data);
+            if (payload.nodos) {
+                actualizarTarjetasNodos(payload.nodos, payload.nodo_timeout);
+            }
             if (typeof payload.angulo_actual === "number" && typeof payload.angulo_patron === "number") {
                 actualizarTelemetriaEnVivo(payload.angulo_actual, payload.angulo_patron);
-            }
-            if (payload.nodo_timeout) {
-                simularDesconexionNodo();
             }
         };
 
@@ -243,8 +243,7 @@ function actualizarTelemetriaEnVivo(anguloActual, anguloPatron) {
     const desviacion = Math.abs(anguloActual - anguloPatron);
     const keyMetrica = document.getElementById("selectMetricaBiomecanica").value;
     const config = CONFIGURACION_METRICAS[keyMetrica];
-    const tol = (typeof toleranciaAngular !== 'undefined') ? toleranciaAngular : 10;
-    actualizarAvatarDesdeAngulo(anguloActual, anguloPatron, tol);
+    actualizarAvatarDesdeAngulo(anguloActual, anguloPatron, tolerancia);
 
     // Desplazar ventana de datos en el gráfico
     telemetryChart.data.datasets[0].data.push(anguloActual);
@@ -706,3 +705,84 @@ function actualizarAvatarDesdeAngulo(anguloActual, anguloPatron, tolerancia = 10
 window.addEventListener('DOMContentLoaded', () => {
   actualizarAvatarDesdeAngulo(5, 5, 10);
 });
+
+let serieRealActiva = false;
+
+function toggleSerieReal() {
+    if (!websocketCliente || websocketCliente.readyState !== WebSocket.OPEN) {
+        alert("El servidor Python (servidor.py) no está conectado por WebSocket.");
+        return;
+    }
+
+    if (simulacionActiva) {
+        toggleSimulacion();
+    }
+
+    serieRealActiva = !serieRealActiva;
+    const btn = document.getElementById("btnControlSerie");
+
+    if (serieRealActiva) {
+        websocketCliente.send(JSON.stringify({ accion: "START" }));
+        btn.innerText = "Detener Serie";
+        btn.className = "btn btn-amber";
+        actualizarEstadoConexionUI(true, "Serie Activa (100 Hz UDP)");
+    } else {
+        websocketCliente.send(JSON.stringify({ accion: "STOP" }));
+        btn.innerText = "Iniciar Serie";
+        btn.className = "btn btn-emerald";
+        actualizarEstadoConexionUI(true, "Servidor Conectado (Standby 0 Hz)");
+    }
+    
+}
+function actualizarTarjetasNodos(nodos, nodoTimeout) {
+    [1, 2].forEach((id) => {
+        const info = nodos[String(id)];
+        if (!info) return;
+
+        const card = document.getElementById(`nodoCard${id}`);
+        const badge = document.getElementById(`nodoBadge${id}`);
+        const ipEl = document.getElementById(`nodoIp${id}`);
+        const angEl = document.getElementById(`nodoAng${id}`);
+        const freqEl = document.getElementById(`nodoFreq${id}`);
+
+        if (!card || !badge) return;
+
+        ipEl.innerText = info.ip;
+        angEl.innerText = `${info.angulo.toFixed(1)}°`;
+
+        if (info.estado === "ONLINE") {
+            card.className = "node-card";
+            badge.className = "badge badge-online";
+            badge.innerText = "ONLINE (100 Hz)";
+            freqEl.innerText = "100 Hz (Recibiendo)";
+            freqEl.className = "text-emerald";
+        } else if (info.estado === "STANDBY") {
+            card.className = "node-card";
+            badge.className = "badge badge-amber";
+            badge.innerText = "STANDBY (0 Hz)";
+            freqEl.innerText = "0 Hz (MPU Dormido)";
+            freqEl.className = "text-amber";
+        } else if (info.estado === "TIMEOUT") {
+            card.className = "node-card node-card-timeout";
+            badge.className = "badge badge-danger";
+            badge.innerText = "TIMEOUT (>1s)";
+            freqEl.innerText = "0 Hz (Desconectado)";
+            freqEl.className = "text-red";
+        } else {
+            card.className = "node-card";
+            badge.className = "badge badge-neutral";
+            badge.innerText = "OFFLINE";
+            freqEl.innerText = "0 Hz (Esperando)";
+            freqEl.className = "";
+        }
+    });
+
+    const notice = document.getElementById("reconexionNotice");
+    if (notice) {
+        if (nodoTimeout) {
+            notice.classList.remove("hidden");
+        } else {
+            notice.classList.add("hidden");
+        }
+    }
+}
