@@ -5,7 +5,7 @@
 
 // ================= CONFIGURACIÓN DEL NODO =================
 // Cambia este valor a 1 para el Nodo 1, y a 2 para el Nodo 2
-const uint8_t NODO_ID = 1; 
+const uint8_t NODO_ID = X; 
 // ==========================================================
 
 const int MPU_ADDR = 0x68;
@@ -89,6 +89,8 @@ void irADeepSleep() {
 bool conectarConTimeout(unsigned long timeoutMs) {
   WiFi.mode(WIFI_STA);
   WiFi.begin(ssid, password);
+  WiFi.setAutoReconnect(true);
+  WiFi.persistent(true);
   Serial.print("Buscando Hotspot");
   
   unsigned long inicio = millis();

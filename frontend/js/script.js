@@ -97,7 +97,14 @@ function conectarWebSocketServidor() {
                 actualizarTarjetasNodos(payload.nodos, payload.nodo_timeout);
             }
             if (typeof payload.angulo_actual === "number" && typeof payload.angulo_patron === "number") {
-                actualizarTelemetriaEnVivo(payload.angulo_actual, payload.angulo_patron);
+                const espalda = (typeof payload.angulo_espalda === "number") ? payload.angulo_espalda : null;
+                actualizarTelemetriaEnVivo(
+                    payload.angulo_actual,
+                    payload.angulo_patron,
+                    payload.estado_eval || null,
+                    payload.mensaje_eval || null,
+                    espalda
+                );
             }
         };
 
@@ -238,14 +245,11 @@ new Chart(ctxTut, {
  * @param {number} anguloActual - Ángulo articular medido en el instante t.
  * @param {number} anguloPatron - Ángulo de la curva patrón en el instante t.
  */
-function actualizarTelemetriaEnVivo(anguloActual, anguloPatron) {
+function actualizarTelemetriaEnVivo(anguloActual, anguloPatron, estadoEval = null, mensajeEval = null, anguloEspalda = null) {
     const tolerancia = parseInt(document.getElementById("inputTolerancia").value, 10);
-    const desviacion = Math.abs(anguloActual - anguloPatron);
     const keyMetrica = document.getElementById("selectMetricaBiomecanica").value;
     const config = CONFIGURACION_METRICAS[keyMetrica];
-    actualizarAvatarDesdeAngulo(anguloActual, anguloPatron, tolerancia);
 
-    // Desplazar ventana de datos en el gráfico
     telemetryChart.data.datasets[0].data.push(anguloActual);
     telemetryChart.data.datasets[0].data.shift();
     telemetryChart.data.datasets[1].data.push(anguloPatron);
@@ -260,23 +264,64 @@ function actualizarTelemetriaEnVivo(anguloActual, anguloPatron) {
     const alertTitle = document.getElementById("alertTitle");
     const alertSub = document.getElementById("alertSub");
 
-    if (desviacion > tolerancia) {
+    let hayFalla = false;
+    let tituloMostrar = "Postura Correcta";
+    let subMostrar = "Desviación dentro del margen permitido.";
+    const desviacion = Math.abs(anguloActual - anguloPatron);
+
+    if (estadoEval !== null) {
+        if (estadoEval === "EXCESO" || estadoEval === "INCOMPLETO") {
+            hayFalla = true;
+            tituloMostrar = estadoEval === "EXCESO" ? "¡ALERTA: EXCESO DE RANGO!" : "¡ALERTA: RANGO INCOMPLETO!";
+            subMostrar = mensajeEval;
+        } else if (estadoEval === "GRABANDO") {
+            tituloMostrar = "Grabando Repetición Patrón...";
+            subMostrar = mensajeEval;
+            const btnPatron = document.getElementById("btnGrabarPatron");
+            if (btnPatron) btnPatron.innerText = "Grabando... (Haz 1 rep y vuelve a 0°)";
+        } else if (estadoEval === "PATRON_GUARDADO") {
+            tituloMostrar = "¡Patrón Personalizado Guardado!";
+            subMostrar = mensajeEval;
+            const btnPatron = document.getElementById("btnGrabarPatron");
+            if (btnPatron) {
+                btnPatron.innerText = "Grabar Repetición Patrón";
+                btnPatron.className = "btn btn-secondary btn-block";
+            }
+        } else if (estadoEval === "META_OK") {
+            tituloMostrar = "¡Profundidad Óptima Alcanzada!";
+            subMostrar = mensajeEval;
+        } else {
+            tituloMostrar = "Postura Correcta";
+            subMostrar = mensajeEval || "Listo para iniciar repetición.";
+        }
+    } else {
+        if (desviacion > tolerancia) {
+            hayFalla = true;
+            tituloMostrar = config.alertaTexto;
+            subMostrar = `Desviación de ${desviacion.toFixed(1)}° excede los ±${tolerancia}° permitidos.`;
+        }
+    }
+
+    const anguloRefAvatar = hayFalla ? anguloPatron : anguloActual;
+    actualizarAvatarDesdeAngulo(anguloActual, anguloRefAvatar, tolerancia, anguloEspalda);
+
+    if (hayFalla) {
         alertBanner.className = "alert-banner alert-danger";
         alertIcon.className = "alert-indicator indicator-danger";
-        alertTitle.innerText = config.alertaTexto;
-        alertSub.innerText = `Desviación de ${desviacion.toFixed(1)}° excede los ±${tolerancia}° permitidos.`;
+        alertTitle.innerText = tituloMostrar;
+        alertSub.innerText = subMostrar;
         txtAngulo.className = "angle-value value-danger";
 
         if (!alertaActivaEnProgreso) {
             alertaActivaEnProgreso = true;
             emitirAlertaSonora();
-            registrarEventoEnLog(config.alertaTexto, desviacion, tolerancia, config.label);
+            registrarEventoEnLog(tituloMostrar, desviacion, tolerancia, config.label);
         }
     } else {
         alertBanner.className = "alert-banner alert-ok";
         alertIcon.className = "alert-indicator indicator-ok";
-        alertTitle.innerText = "Postura Correcta";
-        alertSub.innerText = "Desviación dentro del margen permitido.";
+        alertTitle.innerText = tituloMostrar;
+        alertSub.innerText = subMostrar;
         txtAngulo.className = "angle-value value-ok";
 
         alertaActivaEnProgreso = false;
@@ -351,6 +396,9 @@ function cambiarTab(tabId) {
 
 function actualizarEtiquetaTolerancia(valor) {
     document.getElementById("lblTol").innerText = `${valor}°`;
+    if (websocketCliente && websocketCliente.readyState === WebSocket.OPEN) {
+        websocketCliente.send(JSON.stringify({ accion: "SET_TOLERANCIA", valor: parseFloat(valor) }));
+    }
 }
 
 function actualizarMetricaSeleccionada() {
@@ -424,22 +472,52 @@ function restaurarNodo() {
 }
 
 async function ejecutarZeroing() {
-    try {
-        await peticionBackendREST("/calibrar", "POST", { duracion_s: 2 });
-        alert("Calibración completada en el servidor: Offsets estáticos ajustados.");
-    } catch {
+    if (websocketCliente && websocketCliente.readyState === WebSocket.OPEN) {
+        if (!serieRealActiva) {
+            alert("Primero presiona 'Iniciar Serie' para despertar los sensores antes de calibrar.");
+            return;
+        }
+        websocketCliente.send(JSON.stringify({ accion: "CALIBRAR" }));
+        
+        const btn = document.querySelector("button[onclick='ejecutarZeroing()']");
+        const textoOriginal = btn.innerText;
+        btn.innerText = "Calibrando (Mantente quieto 2s)...";
+        btn.disabled = true;
+
+        setTimeout(() => {
+            btn.innerText = textoOriginal;
+            btn.disabled = false;
+            alert("¡Calibración Zeroing completada! Tu postura actual ahora es 0.0°.");
+        }, 2000);
+    } else {
         alert("Calibración local completada (Zeroing 2s): Offsets estáticos ajustados.");
     }
 }
 
 async function grabarPatron() {
-    const pacienteId = document.getElementById("selectPacienteLive").value;
-    try {
-        await peticionBackendREST("/patrones/grabar", "POST", { paciente_id: pacienteId });
-        alert("Repetición patrón registrada en PostgreSQL.");
-    } catch {
-        alert("Repetición patrón guardada en modo simulación.");
+    if (!websocketCliente || websocketCliente.readyState !== WebSocket.OPEN) {
+        alert("El servidor Python no está conectado. Inicia servidor.py primero.");
+        return;
     }
+    if (!serieRealActiva) {
+        alert("Primero presiona 'Iniciar Serie' y calibra en 0° antes de grabar el patrón.");
+        return;
+    }
+
+    const tol = parseFloat(document.getElementById("inputTolerancia").value);
+    websocketCliente.send(JSON.stringify({ accion: "SET_TOLERANCIA", valor: tol }));
+    websocketCliente.send(JSON.stringify({ accion: "GRABAR_PATRON" }));
+
+    // Feedback visual inmediato en el botón y en el banner
+    const btnPatron = document.getElementById("btnGrabarPatron");
+    if (btnPatron) {
+        btnPatron.innerText = "Grabando... (Haz 1 rep y vuelve a 0°)";
+        btnPatron.className = "btn btn-amber btn-block";
+    }
+    const alertTitle = document.getElementById("alertTitle");
+    const alertSub = document.getElementById("alertSub");
+    if (alertTitle) alertTitle.innerText = "Modo Grabación de Patrón Activo";
+    if (alertSub) alertSub.innerText = "Haz 1 repetición completa (>30°) y regresa a la posición inicial (<15°).";
 }
 
 /* ============================================================================
@@ -600,7 +678,7 @@ document.addEventListener("DOMContentLoaded", () => {
 /* ============================================================================
  * VISUALIZADOR BIOMECÁNICO 2D (CANVAS)
  * ============================================================================ */
-function dibujarCuerpo(ctx, angTibiaDeg, angFemurDeg, color, esFantasma = false) {
+function dibujarCuerpo(ctx, angTibiaDeg, angFemurDeg, color, esFantasma = false, angTorsoDeg = null) {
     const radTibia = (angTibiaDeg * Math.PI) / 180;
     const radFemur = (angFemurDeg * Math.PI) / 180;
 
@@ -608,23 +686,23 @@ function dibujarCuerpo(ctx, angTibiaDeg, angFemurDeg, color, esFantasma = false)
     const L_femur = 80;
     const L_torso = 85;
 
-    // 1. Punto fijo: Tobillo en el suelo
     const tobillo = { x: 150, y: 280 };
 
-    // 2. Rodilla (Tibia)
     const rodilla = {
         x: tobillo.x + L_tibia * Math.sin(radTibia),
         y: tobillo.y - L_tibia * Math.cos(radTibia)
     };
 
-    // 3. Cadera (Fémur)
     const cadera = {
         x: rodilla.x - L_femur * Math.sin(radFemur),
         y: rodilla.y - L_femur * Math.cos(radFemur)
     };
 
-    // 4. Hombro (compensación natural del torso)
-    const inclinacionTorso = radFemur * 0.45;
+    // Si llega dato del Nodo 2 (espalda), usa ese ángulo real; si no, usa el cálculo automático
+    const inclinacionTorso = (angTorsoDeg !== null)
+        ? (angTorsoDeg * Math.PI) / 180
+        : radFemur * 0.45;
+
     const hombro = {
         x: cadera.x + L_torso * Math.sin(inclinacionTorso),
         y: cadera.y - L_torso * Math.cos(inclinacionTorso)
@@ -638,7 +716,6 @@ function dibujarCuerpo(ctx, angTibiaDeg, angFemurDeg, color, esFantasma = false)
     ctx.lineJoin = 'round';
     if (esFantasma) ctx.setLineDash([6, 6]);
 
-    // Pie, pierna, muslo y torso
     ctx.beginPath();
     ctx.moveTo(tobillo.x - 10, tobillo.y);
     ctx.lineTo(tobillo.x + 22, tobillo.y);
@@ -648,19 +725,16 @@ function dibujarCuerpo(ctx, angTibiaDeg, angFemurDeg, color, esFantasma = false)
     ctx.lineTo(hombro.x, hombro.y);
     ctx.stroke();
 
-    // Brazo extendido
     ctx.lineWidth = esFantasma ? 4 : 6;
     ctx.beginPath();
     ctx.moveTo(hombro.x, hombro.y + 8);
     ctx.lineTo(hombro.x + 55, hombro.y + 15);
     ctx.stroke();
 
-    // Cabeza
     ctx.beginPath();
     ctx.arc(hombro.x + 4, hombro.y - 22, 14, 0, Math.PI * 2);
     ctx.fill();
 
-    // Punto azul en la articulación de la rodilla
     if (!esFantasma) {
         ctx.fillStyle = '#38bdf8';
         ctx.beginPath();
@@ -670,7 +744,7 @@ function dibujarCuerpo(ctx, angTibiaDeg, angFemurDeg, color, esFantasma = false)
     ctx.restore();
 }
 
-function actualizarAvatarDesdeAngulo(anguloActual, anguloPatron, tolerancia = 10) {
+function actualizarAvatarDesdeAngulo(anguloActual, anguloPatron, tolerancia = 10, anguloEspalda = null) {
     const canvas = document.getElementById('avatarCanvas');
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -678,7 +752,6 @@ function actualizarAvatarDesdeAngulo(anguloActual, anguloPatron, tolerancia = 10
     const ref = (typeof anguloPatron === 'number') ? anguloPatron : anguloActual;
     const hayError = Math.abs(anguloActual - ref) > tolerancia;
 
-    // Limpiar lienzo y dibujar suelo
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.strokeStyle = '#334155';
     ctx.lineWidth = 2;
@@ -687,19 +760,17 @@ function actualizarAvatarDesdeAngulo(anguloActual, anguloPatron, tolerancia = 10
     ctx.lineTo(270, 285);
     ctx.stroke();
 
-    // Convertir ángulo de flexión a inclinación de tibia y fémur
     const tibiaPatron = ref * 0.32;
     const femurPatron = ref * 0.85;
     const tibiaActual = anguloActual * 0.32;
     const femurActual = anguloActual * 0.85;
 
     // 1. Sombra del patrón ideal
-    dibujarCuerpo(ctx, tibiaPatron, femurPatron, 'rgba(148, 163, 184, 0.35)', true);
+    dibujarCuerpo(ctx, tibiaPatron, femurPatron, 'rgba(148, 163, 184, 0.35)', true, null);
 
-    // 2. Usuario en vivo (verde = postura correcta, rojo = fuera de tolerancia)
+    // 2. Usuario en vivo (piernas con Nodo 1, espalda con Nodo 2)
     const colorUsuario = hayError ? '#ef4444' : '#10b981';
-    dibujarCuerpo(ctx, tibiaActual, femurActual, colorUsuario, false);
-
+    dibujarCuerpo(ctx, tibiaActual, femurActual, colorUsuario, false, anguloEspalda);
 }
 // 2. Para que el muñeco 2D aparezca siempre de pie antes de apretar el simulaciion
 window.addEventListener('DOMContentLoaded', () => {
