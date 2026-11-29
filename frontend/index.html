@@ -60,33 +60,25 @@
 
                     <div class="form-group">
                         <label for="selectPacienteLive" class="form-label">Paciente Seleccionado</label>
-                        <select id="selectPacienteLive" class="form-control">
-                            <option value="1">Juan Fuentes</option>
-                            <option value="2">Benjamín Carrasco</option>
+                        <select id="selectPacienteLive" class="form-control" onchange="seleccionarPacienteEjercicio()">
+                            <option value="">Cargando pacientes...</option>
                         </select>
                     </div>
 
                     <div class="form-group">
                         <label for="selectEjercicioLive" class="form-label">Ejercicio</label>
-                        <select id="selectEjercicioLive" class="form-control">
-                            <option value="sentadilla">Sentadilla Libre / Asistida</option>
-                            <option value="curl_biceps">Curl de Bíceps</option>
+                        <select id="selectEjercicioLive" class="form-control" onchange="seleccionarPacienteEjercicio()">
+                            <option value="">Cargando ejercicios...</option>
                         </select>
+                        <span id="infoPatronLive" class="metric-helper-text">Seleccione un paciente para cargar su patrón.</span>
                     </div>
 
-                    <!-- Acotación Biomecánica por Ejes (Sección 12.1 del Informe) -->
+                    <!-- Lo que mide cada nodo depende del ejercicio (tabla ejercicios en PostgreSQL) -->
                     <div class="metric-highlight-box">
-                        <label for="selectMetricaBiomecanica" class="form-label label-indigo">Métrica Biomecánica a
-                            Monitorear</label>
-                        <select id="selectMetricaBiomecanica" class="form-control control-indigo"
-                            onchange="actualizarMetricaSeleccionada()">
-                            <option value="profundidad">Profundidad / Flexión (Rodilla/Cadera)</option>
-                            <option value="valgo">Valgo de Rodilla (Plano Frontal)</option>
-                            <option value="tronco">Inclinación de Tronco (Vertical)</option>
-                        </select>
-                        <span id="descMetrica" class="metric-helper-text">
-                            Evalúa el ángulo de flexión articular durante la fase excéntrica y concéntrica.
-                        </span>
+                        <span class="form-label label-indigo">Qué mide cada nodo en este ejercicio</span>
+                        <span id="infoNodo1Live" class="metric-helper-text">Nodo 1: --</span>
+                        <span id="infoNodo2Live" class="metric-helper-text">Nodo 2: --</span>
+                        <span id="descEjercicioLive" class="metric-helper-text"></span>
                     </div>
 
                     <div class="form-group">
@@ -114,7 +106,7 @@
                     <div class="card-header header-flex">
                         <div>
                             <h2 class="card-title">Telemetría Angular en Tiempo Real</h2>
-                            <span id="labelMetricaActiva" class="subtitle-indigo">Modo: Profundidad / Flexión</span>
+                            <span id="labelMetricaActiva" class="subtitle-indigo">Evaluando: ángulo principal (Nodo 1)</span>
                         </div>
                         <div class="chart-legend">
                             <span class="legend-item"><span class="legend-dot bg-emerald"></span> Ángulo Medido</span>
@@ -142,10 +134,10 @@
                 </section>
             </div>
 
-            <!-- Contenedor visual del Avatar Biomecánico 2D -->
+            <!-- Indicador de orientación de los 2 segmentos (independiente del ejercicio) -->
             <div style="background: #0f172a; border-radius: 12px; padding: 12px; text-align: center;">
-                <h4 style="color: #e2e8f0; margin: 0 0 8px 0; font-size: 14px;">
-                    Simulación Postural 2D (Vista Lateral)
+                <h4 id="tituloVisual" style="color: #e2e8f0; margin: 0 0 8px 0; font-size: 14px;">
+                    Orientación de los Segmentos
                 </h4>
                 <canvas id="avatarCanvas" width="300" height="320"
                     style="background: #1e293b; border-radius: 8px;"></canvas>
@@ -190,8 +182,8 @@
                     <div id="nodoCard1" class="node-card">
                         <div class="node-header">
                             <div>
-                                <span class="node-title">Nodo 1: Segmento Proximal (Muslo / Brazo)</span>
-                                <span class="node-meta">ESP32-S3 Super Mini + MPU6050</span>
+                                <span id="nodoTitulo1" class="node-title">Nodo 1</span>
+                                <span class="node-meta">ESP32-C3 Super Mini + MPU6050</span>
                             </div>
                             <span id="nodoBadge1" class="badge badge-neutral">OFFLINE</span>
                         </div>
@@ -205,8 +197,8 @@
                     <div id="nodoCard2" class="node-card">
                         <div class="node-header">
                             <div>
-                                <span class="node-title">Nodo 2: Segmento Distal (Tibia / Antebrazo)</span>
-                                <span class="node-meta">ESP32-S3 Super Mini + MPU6050</span>
+                                <span id="nodoTitulo2" class="node-title">Nodo 2</span>
+                                <span class="node-meta">ESP32-C3 Super Mini + MPU6050</span>
                             </div>
                             <span id="nodoBadge2" class="badge badge-neutral">OFFLINE</span>
                         </div>
@@ -214,54 +206,6 @@
                             <div class="stat-row"><span>Dirección IP:</span> <strong id="nodoIp2">Sin conexión</strong></div>
                             <div class="stat-row"><span>Ángulo Nodo 2:</span> <strong id="nodoAng2" class="text-emerald">0.0°</strong></div>
                             <div class="stat-row"><span>Frecuencia UDP:</span> <strong id="nodoFreq2">0 Hz (Esperando)</strong></div>
-                        </div>
-                    </div>
-
-                    <div id="nodoCard2" class="node-card">
-                        <div class="node-header">
-                            <div>
-                                <span class="node-title">Nodo 2: Tibia</span>
-                                <span class="node-meta">ESP32-C3 | Segmento Distal</span>
-                            </div>
-                            <span id="nodoBadge2" class="badge badge-online">ONLINE</span>
-                        </div>
-                        <div class="node-stats">
-                            <div class="stat-row"><span>Batería:</span> <strong>3.88 V (84%)</strong></div>
-                            <div class="stat-row"><span>Pérdida UDP:</span> <strong id="nodoLoss2"
-                                    class="text-emerald">1.1%</strong></div>
-                            <div class="stat-row"><span>Latencia:</span> <strong>115 ms</strong></div>
-                        </div>
-                    </div>
-
-                    <div id="nodoCard3" class="node-card">
-                        <div class="node-header">
-                            <div>
-                                <span class="node-title">Nodo 3: Tronco</span>
-                                <span class="node-meta">ESP32-C3 | Torso</span>
-                            </div>
-                            <span id="nodoBadge3" class="badge badge-online">ONLINE</span>
-                        </div>
-                        <div class="node-stats">
-                            <div class="stat-row"><span>Batería:</span> <strong>3.91 V (87%)</strong></div>
-                            <div class="stat-row"><span>Pérdida UDP:</span> <strong class="text-emerald">0.5%</strong>
-                            </div>
-                            <div class="stat-row"><span>Latencia:</span> <strong>105 ms</strong></div>
-                        </div>
-                    </div>
-
-                    <div id="nodoCard4" class="node-card">
-                        <div class="node-header">
-                            <div>
-                                <span class="node-title">Nodo 4: Cadera</span>
-                                <span class="node-meta">ESP32-C3 | Pelvis</span>
-                            </div>
-                            <span id="nodoBadge4" class="badge badge-online">ONLINE</span>
-                        </div>
-                        <div class="node-stats">
-                            <div class="stat-row"><span>Batería:</span> <strong>3.82 V (79%)</strong></div>
-                            <div class="stat-row"><span>Pérdida UDP:</span> <strong class="text-emerald">1.3%</strong>
-                            </div>
-                            <div class="stat-row"><span>Latencia:</span> <strong>118 ms</strong></div>
                         </div>
                     </div>
                 </div>
@@ -285,8 +229,7 @@
                 <div class="card-header header-flex">
                     <div>
                         <h2 class="card-title">Análisis Clínico Post-Serie</h2>
-                        <p class="card-subtitle">Paciente: <strong class="text-emerald">Juan Fuentes</strong> |
-                            Ejercicio: Sentadilla Libre | Fecha: 30 Oct 2026</p>
+                        <p id="postSerieSubtitulo" class="card-subtitle">Aún no hay una serie cargada. Termine una serie o abra una desde el Historial del paciente.</p>
                     </div>
                     <div class="button-group">
                         <button class="btn btn-secondary btn-sm" onclick="exportarCSV()">
@@ -298,32 +241,7 @@
                     </div>
                 </div>
 
-                <div class="reps-grid">
-                    <div class="rep-card">
-                        <div class="rep-header"><span>Repetición 1</span><span class="text-emerald">TÉCNICA OK</span>
-                        </div>
-                        <p class="rep-time text-emerald">2.5 s</p>
-                        <p class="rep-dev">Desviación máx: 3.2°</p>
-                    </div>
-                    <div class="rep-card">
-                        <div class="rep-header"><span>Repetición 2</span><span class="text-emerald">TÉCNICA OK</span>
-                        </div>
-                        <p class="rep-time text-emerald">2.8 s</p>
-                        <p class="rep-dev">Desviación máx: 4.1°</p>
-                    </div>
-                    <div class="rep-card">
-                        <div class="rep-header"><span>Repetición 3</span><span class="text-emerald">TÉCNICA OK</span>
-                        </div>
-                        <p class="rep-time text-emerald">3.4 s</p>
-                        <p class="rep-dev">Desviación máx: 6.8°</p>
-                    </div>
-                    <div class="rep-card rep-card-fail">
-                        <div class="rep-header text-red"><span>Repetición 4</span><strong>FALLA BIOMECÁNICA</strong>
-                        </div>
-                        <p class="rep-time text-red">4.2 s</p>
-                        <p class="rep-dev text-red-light">Desviación máx: 14.8° (Superó tol.)</p>
-                    </div>
-                </div>
+                <div id="repsGrid" class="reps-grid"></div>
 
                 <div class="tut-panel">
                     <div class="card-header header-flex">
@@ -332,8 +250,8 @@
                             <p class="card-subtitle">Cuantificación del alargamiento del tiempo por repetición como
                                 indicador biomecánico de fatiga</p>
                         </div>
-                        <span class="badge badge-amber">
-                            Índice de Fatiga: <strong>+68% Duración</strong>
+                        <span id="badgeFatiga" class="badge badge-neutral">
+                            Índice de Fatiga: <strong>--</strong>
                         </span>
                     </div>
 
@@ -344,15 +262,15 @@
                     <div class="kpi-grid">
                         <div class="kpi-box">
                             <span class="kpi-label">TUT TOTAL ACUMULADO</span>
-                            <span class="kpi-value">12.9 segundos</span>
+                            <span id="kpiTutTotal" class="kpi-value">--</span>
                         </div>
                         <div class="kpi-box">
                             <span class="kpi-label">DURACIÓN PROMEDIO / REP</span>
-                            <span class="kpi-value text-indigo">3.22 segundos</span>
+                            <span id="kpiTutPromedio" class="kpi-value text-indigo">--</span>
                         </div>
                         <div class="kpi-box">
                             <span class="kpi-label">EFICIENCIA DE REHABILITACIÓN</span>
-                            <span class="kpi-value text-emerald">75% (3/4 Reps Validadas)</span>
+                            <span id="kpiEficiencia" class="kpi-value text-emerald">--</span>
                         </div>
                     </div>
                 </div>
@@ -378,46 +296,13 @@
                         <tr>
                             <th>RUT</th>
                             <th>Nombre / Datos</th>
-                            <th>Ejercicio Asignado</th>
+                            <th>Ejercicio del Patrón</th>
                             <th>Patrón Grabado (RF4)</th>
                             <th>Acciones</th>
                         </tr>
                     </thead>
                     <tbody id="tablaPacientesBody">
-                        <tr>
-                            <td>19.876.543-2</td>
-                            <td>
-                                <strong>Juan Fuentes</strong>
-                                <span class="table-subtext">28 años | Masculino | juan.fuentes@udp.cl</span>
-                            </td>
-                            <td>Sentadilla Libre</td>
-                            <td><span class="badge badge-online">Registrado (&plusmn;10°)</span></td>
-                            <td class="table-actions">
-                                <button class="btn-link text-emerald"
-                                    onclick="verPatronPaciente('Juan Fuentes', 'Sentadilla Libre', 10)">Ver
-                                    Patrón</button>
-                                <button class="btn-link text-indigo"
-                                    onclick="consultarHistorialPaciente('19.876.543-2')">Historial</button>
-                                <button class="btn-link text-red" onclick="eliminarFila(this)">Eliminar</button>
-                            </td>
-                        </tr>
-                        <tr>
-                            <td>18.234.567-1</td>
-                            <td>
-                                <strong>Benjamín Carrasco</strong>
-                                <span class="table-subtext">34 años | Masculino | benjamin.carrasco@udp.cl</span>
-                            </td>
-                            <td>Curl de Bíceps</td>
-                            <td><span class="badge badge-amber">Pendiente</span></td>
-                            <td class="table-actions">
-                                <button class="btn-link text-emerald"
-                                    onclick="verPatronPaciente('Benjamín Carrasco', 'Curl de Bíceps', 12)">Ver
-                                    Patrón</button>
-                                <button class="btn-link text-indigo"
-                                    onclick="consultarHistorialPaciente('18.234.567-1')">Historial</button>
-                                <button class="btn-link text-red" onclick="eliminarFila(this)">Eliminar</button>
-                            </td>
-                        </tr>
+                        <tr><td colspan="5" class="table-subtext">Cargando pacientes desde PostgreSQL...</td></tr>
                     </tbody>
                 </table>
             </section>
@@ -434,9 +319,9 @@
                 <div class="manual-steps">
                     <div class="manual-step">
                         <h3>Paso 1: Encendido e Instalación Física</h3>
-                        <p>Encienda los nodos sensores con las baterías LiPo. Ajuste los 4 nodos en sus respectivos
-                            segmentos corporales (Muslo, Tibia, Tronco y Cadera) utilizando las bandas elásticas de
-                            neopreno.</p>
+                        <p>Encienda los 2 nodos sensores con las baterías LiPo. Elija el paciente y el ejercicio en
+                            Monitoreo en Vivo: el panel indica qué segmento mide cada nodo. Ajuste cada nodo en ese
+                            segmento con las bandas elásticas.</p>
                     </div>
                     <div class="manual-step">
                         <h3>Paso 2: Calibración de Zeroing</h3>
@@ -445,15 +330,16 @@
                             sesgo estático de los sensores MPU6050.</p>
                     </div>
                     <div class="manual-step">
-                        <h3>Paso 3: Selección de Métrica y Umbral</h3>
-                        <p>Elija el eje biomecánico a evaluar (Profundidad, Valgo o Tronco) y ajuste el umbral de
-                            tolerancia angular con la barra deslizante según el criterio clínico.</p>
+                        <h3>Paso 3: Patrón y Umbral</h3>
+                        <p>Presione "Grabar Repetición Patrón" y pida al paciente una repetición correcta. Luego ajuste
+                            el umbral de tolerancia angular con la barra deslizante según el criterio clínico. El patrón
+                            queda guardado para ese paciente y ese ejercicio.</p>
                     </div>
                     <div class="manual-step">
                         <h3>Paso 4: Ejecución y Alerta Sonora</h3>
-                        <p>Presione "Activar Simulación" o inicie la recepción desde el servidor. El sistema emitirá una
-                            alerta sonora de 880 Hz (&lt; 200 ms) si la desviación postural supera el umbral
-                            configurado.</p>
+                        <p>Presione "Iniciar Serie". El sistema emitirá una alerta sonora de 880 Hz (&lt; 200 ms) si el
+                            ángulo se sale de la tolerancia del patrón. Al presionar "Detener Serie", cada repetición queda
+                            en "Análisis Post-Serie" y en el historial del paciente.</p>
                     </div>
                 </div>
             </section>
@@ -465,10 +351,11 @@
     <div id="modalPaciente" class="modal-overlay hidden">
         <div class="modal-box">
             <div class="card-header header-flex">
-                <h3 class="card-title text-emerald">Agregar Nuevo Paciente</h3>
+                <h3 id="modalPacienteTitulo" class="card-title text-emerald">Agregar Nuevo Paciente</h3>
                 <button class="modal-close" onclick="cerrarModalPaciente()">&times;</button>
             </div>
             <form id="formNuevoPaciente" onsubmit="guardarPaciente(event)">
+                <input type="hidden" id="pacienteIdEdicion" value="">
                 <div class="form-group">
                     <label for="nuevoNombre" class="form-label">Nombre Completo</label>
                     <input type="text" id="nuevoNombre" class="form-control" required placeholder="Ej: Carlos Silva">
@@ -476,26 +363,21 @@
                 <div class="form-row-2">
                     <div class="form-group">
                         <label for="nuevoRut" class="form-label">RUT</label>
-                        <input type="text" id="nuevoRut" class="form-control" required placeholder="12.345.678-9">
+                        <input type="text" id="nuevoRut" class="form-control" required maxlength="12" placeholder="12.345.678-9">
                     </div>
                     <div class="form-group">
-                        <label for="nuevaEdad" class="form-label">Edad</label>
-                        <input type="number" id="nuevaEdad" class="form-control" min="1" max="120" required
-                            placeholder="30">
+                        <label for="nuevaEstatura" class="form-label">Estatura (cm)</label>
+                        <input type="number" id="nuevaEstatura" class="form-control" min="50" max="250" step="0.1" placeholder="175">
                     </div>
                 </div>
                 <div class="form-row-2">
                     <div class="form-group">
-                        <label for="nuevoSexo" class="form-label">Sexo</label>
-                        <select id="nuevoSexo" class="form-control">
-                            <option value="Masculino">Masculino</option>
-                            <option value="Femenino">Femenino</option>
-                            <option value="Otro">Otro</option>
-                        </select>
+                        <label for="nuevoPeso" class="form-label">Peso (kg)</label>
+                        <input type="number" id="nuevoPeso" class="form-control" min="10" max="300" step="0.1" placeholder="72.5">
                     </div>
                     <div class="form-group">
-                        <label for="nuevoCorreo" class="form-label">Correo Electrónico</label>
-                        <input type="email" id="nuevoCorreo" class="form-control" required placeholder="carlos@udp.cl">
+                        <label for="nuevasNotas" class="form-label">Notas Clínicas</label>
+                        <input type="text" id="nuevasNotas" class="form-control" placeholder="Ej: post-operatorio LCA">
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -512,8 +394,7 @@
             <div class="card-header header-flex">
                 <div>
                     <h3 id="patronModalTitle" class="card-title text-emerald">Patrón Biomecánico Grabado</h3>
-                    <p id="patronModalSub" class="card-subtitle">Curva estándar de referencia registrada en PostgreSQL
-                    </p>
+                    <p id="patronModalSub" class="card-subtitle">Curva estándar de referencia registrada en PostgreSQL</p>
                 </div>
                 <button class="modal-close" onclick="cerrarModalPatron()">&times;</button>
             </div>
@@ -550,18 +431,18 @@
             <div class="report-header">
                 <div>
                     <h2>Informe Clínico de Evaluación Biomecánica</h2>
-                    <p>Proyecto IoT TICs I - Universidad Diego Portales</p>
+                    <p>BeepMotion - Proyecto IoT TICs I - Universidad Diego Portales</p>
                 </div>
                 <div class="report-meta">
-                    <p><strong>Fecha:</strong> 30 de Octubre de 2026</p>
-                    <p><strong>ID Sesión:</strong> #UDP-2026-0892</p>
+                    <p><strong>Fecha:</strong> <span id="reporteFecha">--</span></p>
+                    <p><strong>ID Sesión:</strong> <span id="reporteSesionId">--</span></p>
                 </div>
             </div>
 
             <div class="report-patient-grid">
-                <div><span>PACIENTE</span><strong>Juan Fuentes</strong></div>
-                <div><span>RUT</span><strong>19.876.543-2</strong></div>
-                <div><span>EJERCICIO</span><strong>Sentadilla Libre</strong></div>
+                <div><span>PACIENTE</span><strong id="reportePaciente">--</strong></div>
+                <div><span>RUT</span><strong id="reporteRut">--</strong></div>
+                <div><span>EJERCICIO</span><strong id="reporteEjercicio">--</strong></div>
                 <div><span>EVALUADOR</span><strong>Nicolás Leal (Kinesiólogo)</strong></div>
             </div>
 
@@ -572,49 +453,48 @@
                         <tr>
                             <th>Repetición</th>
                             <th>Duración (TUT)</th>
-                            <th>Desviación Máxima</th>
+                            <th>Ángulo Máx. / Desviación</th>
                             <th>Evaluación Biomecánica</th>
                         </tr>
                     </thead>
-                    <tbody>
-                        <tr>
-                            <td>Repetición 1</td>
-                            <td>2.5 s</td>
-                            <td>3.2°</td>
-                            <td class="report-ok">Técnica Correcta</td>
-                        </tr>
-                        <tr>
-                            <td>Repetición 2</td>
-                            <td>2.8 s</td>
-                            <td>4.1°</td>
-                            <td class="report-ok">Técnica Correcta</td>
-                        </tr>
-                        <tr>
-                            <td>Repetición 3</td>
-                            <td>3.4 s</td>
-                            <td>6.8°</td>
-                            <td class="report-ok">Técnica Correcta</td>
-                        </tr>
-                        <tr>
-                            <td>Repetición 4</td>
-                            <td>4.2 s</td>
-                            <td>14.8°</td>
-                            <td class="report-fail">Falla Biomecánica (Valgo Excesivo)</td>
-                        </tr>
-                    </tbody>
+                    <tbody id="reporteTablaBody"></tbody>
                 </table>
             </div>
 
             <div class="report-observation">
-                <p><strong>Observación del Sistema IoT:</strong> El sujeto presentó un incremento progresivo del tiempo
-                    por repetición (Índice de fatiga: +68%), desencadenando una falla en el plano frontal durante la 4ª
-                    repetición a los 4.2 segundos.</p>
+                <p><strong>Observación del Sistema IoT:</strong> <span id="reporteObservacion">--</span></p>
             </div>
 
             <div class="modal-footer footer-between no-print">
                 <button class="btn btn-secondary" onclick="cerrarModalReporte()">Cerrar Ventana</button>
                 <button class="btn btn-emerald" onclick="window.print()">Imprimir / Guardar como PDF</button>
             </div>
+        </div>
+    </div>
+
+    <!-- MODAL 4: HISTORIAL DE SESIONES DEL PACIENTE (RF8) -->
+    <div id="modalHistorial" class="modal-overlay hidden">
+        <div class="modal-box modal-lg">
+            <div class="card-header header-flex">
+                <div>
+                    <h3 id="historialTitulo" class="card-title text-emerald">Historial de Sesiones</h3>
+                    <p class="card-subtitle">Sesiones guardadas en PostgreSQL</p>
+                </div>
+                <button class="modal-close" onclick="cerrarModalHistorial()">&times;</button>
+            </div>
+            <table class="data-table">
+                <thead>
+                    <tr>
+                        <th>Fecha</th>
+                        <th>Ejercicio</th>
+                        <th>Repeticiones</th>
+                        <th>Con alerta</th>
+                        <th>TUT prom.</th>
+                        <th>Acciones</th>
+                    </tr>
+                </thead>
+                <tbody id="historialBody"></tbody>
+            </table>
         </div>
     </div>
 

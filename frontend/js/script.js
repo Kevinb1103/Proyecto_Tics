@@ -22,8 +22,8 @@
  * Cambiar la IP si el servidor corre en otra máquina dentro de la red Hotspot.
  */
 const BACKEND_CONFIG = {
-    API_BASE_URL: "http://127.0.0.1:8000/api",
-    WS_URL: "ws://127.0.0.1:8000"
+    API_BASE_URL: "http://127.0.0.1:8001/api",   // API REST (CRUD PostgreSQL) - api_rest.py
+    WS_URL: "ws://127.0.0.1:8000"                // Telemetría en vivo - servidor.py
 };
 
 let websocketCliente = null;
@@ -35,37 +35,12 @@ let totalAlertasContador = 0;
 let chartPatronBase = null;
 
 /**
- * Parámetros biomecánicos por eje de medición (Sección 12.1 del Informe).
- * Define los rangos de los ejes gráficos, textos de alerta y curvas de prueba.
+ * Simulación local (modo demo sin hardware). No depende de ningún ejercicio:
+ * genera un ángulo principal que sube y baja alrededor de un patrón.
  */
-const CONFIGURACION_METRICAS = {
-    profundidad: {
-        label: "Modo: Profundidad / Flexión",
-        desc: "Evalúa el ángulo de flexión articular durante la fase excéntrica y concéntrica.",
-        minY: -10,
-        maxY: 120,
-        alertaTexto: "¡ALERTA: RANGO INCOMPLETO / EXCESIVO!",
-        simBase: (p) => 45 + 35 * Math.sin(p),
-        simError: (p) => (Math.sin(p) > 0.75) ? 18 : 2
-    },
-    valgo: {
-        label: "Modo: Valgo de Rodilla (Plano Frontal)",
-        desc: "Mide el desplazamiento medial de la rodilla en el plano frontal.",
-        minY: -20,
-        maxY: 30,
-        alertaTexto: "¡ALERTA: VALGO DE RODILLA DETECTADO!",
-        simBase: (p) => 2 + 3 * Math.sin(p),
-        simError: (p) => (Math.sin(p) > 0.6) ? 14 : 1
-    },
-    tronco: {
-        label: "Modo: Inclinación de Tronco",
-        desc: "Calcula el ángulo del torso respecto a la línea vertical de gravedad.",
-        minY: -5,
-        maxY: 75,
-        alertaTexto: "¡ALERTA: INCLINACIÓN EXCESIVA DE TRONCO!",
-        simBase: (p) => 15 + 20 * Math.sin(p),
-        simError: (p) => (Math.sin(p) > 0.7) ? 16 : 2
-    }
+const SIMULACION = {
+    patron: (p) => 45 + 35 * Math.sin(p),
+    error: (p) => (Math.sin(p) > 0.75) ? 18 : 2
 };
 
 /* ============================================================================
@@ -88,22 +63,27 @@ function conectarWebSocketServidor() {
         websocketCliente = new WebSocket(BACKEND_CONFIG.WS_URL);
 
         websocketCliente.onopen = () => {
-            actualizarEstadoConexionUI(true, "Servidor FastAPI Conectado (100 Hz)");
+            actualizarEstadoConexionUI(true, "Servidor Conectado (Standby 0 Hz)");
+            seleccionarPacienteEjercicio();   // el servidor carga el patrón del paciente elegido
         };
 
         websocketCliente.onmessage = (event) => {
             const payload = JSON.parse(event.data);
+            if (payload.tipo === "patron" || payload.tipo === "sesion_iniciada" || payload.tipo === "sesion_cerrada") {
+                manejarMensajeSesion(payload);
+                return;
+            }
             if (payload.nodos) {
                 actualizarTarjetasNodos(payload.nodos, payload.nodo_timeout);
             }
             if (typeof payload.angulo_actual === "number" && typeof payload.angulo_patron === "number") {
-                const espalda = (typeof payload.angulo_espalda === "number") ? payload.angulo_espalda : null;
+                const anguloNodo2 = (typeof payload.angulo_nodo2 === "number") ? payload.angulo_nodo2 : null;
                 actualizarTelemetriaEnVivo(
                     payload.angulo_actual,
                     payload.angulo_patron,
                     payload.estado_eval || null,
                     payload.mensaje_eval || null,
-                    espalda
+                    anguloNodo2
                 );
             }
         };
@@ -134,7 +114,12 @@ async function peticionBackendREST(endpoint, metodo = "GET", datos = null) {
     }
     const respuesta = await fetch(`${BACKEND_CONFIG.API_BASE_URL}${endpoint}`, opciones);
     if (!respuesta.ok) {
-        throw new Error(`Error HTTP ${respuesta.status}`);
+        // La API responde {"error": "..."} con el motivo (ej. RUT duplicado, sin conexión a la BD)
+        let detalle = `Error HTTP ${respuesta.status}`;
+        try {
+            detalle = (await respuesta.json()).error || detalle;
+        } catch { /* respuesta sin JSON */ }
+        throw new Error(detalle);
     }
     return await respuesta.json();
 }
@@ -210,16 +195,16 @@ const telemetryChart = new Chart(ctxLive, {
     }
 });
 
-// Gráfico post-serie de Tiempo Bajo Tensión (TUT)
+// Gráfico post-serie de Tiempo Bajo Tensión (TUT) - se llena con datos de PostgreSQL
 const ctxTut = document.getElementById("tutChart").getContext("2d");
-new Chart(ctxTut, {
+const chartTut = new Chart(ctxTut, {
     type: "bar",
     data: {
-        labels: ["Repetición 1", "Repetición 2", "Repetición 3", "Repetición 4 (Falla)"],
+        labels: [],
         datasets: [{
             label: "Tiempo Bajo Tensión (segundos)",
-            data: [2.5, 2.8, 3.4, 4.2],
-            backgroundColor: ["#10b981", "#10b981", "#10b981", "#ef4444"],
+            data: [],
+            backgroundColor: [],
             borderRadius: 6
         }]
     },
@@ -227,7 +212,7 @@ new Chart(ctxTut, {
         responsive: true,
         maintainAspectRatio: false,
         scales: {
-            y: { min: 0, max: 5, grid: { color: "#334155" } },
+            y: { min: 0, suggestedMax: 5, grid: { color: "#334155" } },
             x: { grid: { display: false } }
         },
         plugins: { legend: { display: false } }
@@ -245,10 +230,9 @@ new Chart(ctxTut, {
  * @param {number} anguloActual - Ángulo articular medido en el instante t.
  * @param {number} anguloPatron - Ángulo de la curva patrón en el instante t.
  */
-function actualizarTelemetriaEnVivo(anguloActual, anguloPatron, estadoEval = null, mensajeEval = null, anguloEspalda = null) {
+function actualizarTelemetriaEnVivo(anguloActual, anguloPatron, estadoEval = null, mensajeEval = null, anguloNodo2 = null) {
     const tolerancia = parseInt(document.getElementById("inputTolerancia").value, 10);
-    const keyMetrica = document.getElementById("selectMetricaBiomecanica").value;
-    const config = CONFIGURACION_METRICAS[keyMetrica];
+    const nombreAngulo = etiquetasNodos(ejercicioSeleccionado()).nodo1;
 
     telemetryChart.data.datasets[0].data.push(anguloActual);
     telemetryChart.data.datasets[0].data.shift();
@@ -288,7 +272,7 @@ function actualizarTelemetriaEnVivo(anguloActual, anguloPatron, estadoEval = nul
                 btnPatron.className = "btn btn-secondary btn-block";
             }
         } else if (estadoEval === "META_OK") {
-            tituloMostrar = "¡Profundidad Óptima Alcanzada!";
+            tituloMostrar = "¡Rango Objetivo Alcanzado!";
             subMostrar = mensajeEval;
         } else {
             tituloMostrar = "Postura Correcta";
@@ -297,13 +281,12 @@ function actualizarTelemetriaEnVivo(anguloActual, anguloPatron, estadoEval = nul
     } else {
         if (desviacion > tolerancia) {
             hayFalla = true;
-            tituloMostrar = config.alertaTexto;
+            tituloMostrar = "¡ALERTA: DESVIACIÓN FUERA DE TOLERANCIA!";
             subMostrar = `Desviación de ${desviacion.toFixed(1)}° excede los ±${tolerancia}° permitidos.`;
         }
     }
 
-    const anguloRefAvatar = hayFalla ? anguloPatron : anguloActual;
-    actualizarAvatarDesdeAngulo(anguloActual, anguloRefAvatar, tolerancia, anguloEspalda);
+    actualizarIndicadorSegmentos(anguloActual, anguloNodo2, anguloPatron, tolerancia, hayFalla);
 
     if (hayFalla) {
         alertBanner.className = "alert-banner alert-danger";
@@ -315,7 +298,7 @@ function actualizarTelemetriaEnVivo(anguloActual, anguloPatron, estadoEval = nul
         if (!alertaActivaEnProgreso) {
             alertaActivaEnProgreso = true;
             emitirAlertaSonora();
-            registrarEventoEnLog(tituloMostrar, desviacion, tolerancia, config.label);
+            registrarEventoEnLog(tituloMostrar, desviacion, tolerancia, nombreAngulo);
         }
     } else {
         alertBanner.className = "alert-banner alert-ok";
@@ -401,17 +384,6 @@ function actualizarEtiquetaTolerancia(valor) {
     }
 }
 
-function actualizarMetricaSeleccionada() {
-    const key = document.getElementById("selectMetricaBiomecanica").value;
-    const config = CONFIGURACION_METRICAS[key];
-
-    document.getElementById("labelMetricaActiva").innerText = config.label;
-    document.getElementById("descMetrica").innerText = config.desc;
-    telemetryChart.options.scales.y.min = config.minY;
-    telemetryChart.options.scales.y.max = config.maxY;
-    telemetryChart.update();
-}
-
 function actualizarEstadoConexionUI(online, texto) {
     const dot = document.getElementById("statusDot");
     const label = document.getElementById("statusText");
@@ -430,10 +402,8 @@ function toggleSimulacion() {
 
         intervalSim = setInterval(() => {
             pasoSimulacion += 0.1;
-            const keyMetrica = document.getElementById("selectMetricaBiomecanica").value;
-            const config = CONFIGURACION_METRICAS[keyMetrica];
-            const patron = config.simBase(pasoSimulacion);
-            const error = config.simError(pasoSimulacion);
+            const patron = SIMULACION.patron(pasoSimulacion);
+            const error = SIMULACION.error(pasoSimulacion);
             const actual = patron + (Math.random() * error - 1);
             actualizarTelemetriaEnVivo(actual, patron);
         }, 100);
@@ -451,9 +421,9 @@ function simularDesconexionNodo() {
     badge.className = "badge badge-danger";
     badge.innerText = "TIMEOUT (>1s)";
 
-    const loss = document.getElementById("nodoLoss2");
-    loss.className = "text-red";
-    loss.innerText = "100%";
+    const freq = document.getElementById("nodoFreq2");
+    freq.className = "text-red";
+    freq.innerText = "0 Hz (Desconectado)";
 
     document.getElementById("reconexionNotice").classList.remove("hidden");
 }
@@ -461,12 +431,12 @@ function simularDesconexionNodo() {
 function restaurarNodo() {
     document.getElementById("nodoCard2").className = "node-card";
     const badge = document.getElementById("nodoBadge2");
-    badge.className = "badge badge-online";
-    badge.innerText = "ONLINE";
+    badge.className = "badge badge-neutral";
+    badge.innerText = "OFFLINE";
 
-    const loss = document.getElementById("nodoLoss2");
-    loss.className = "text-emerald";
-    loss.innerText = "1.1%";
+    const freq = document.getElementById("nodoFreq2");
+    freq.className = "";
+    freq.innerText = "0 Hz (Esperando)";
 
     document.getElementById("reconexionNotice").classList.add("hidden");
 }
@@ -524,7 +494,203 @@ async function grabarPatron() {
  * 7. GESTIÓN CRUD DE PACIENTES, PATRONES Y EXPORTACIÓN DE REPORTES (RF8)
  * ============================================================================ */
 
-function abrirModalPaciente() {
+// Datos cargados desde PostgreSQL (vía api_rest.py)
+let pacientesBD = [];
+let ejerciciosBD = [];
+let sesionPostSerie = null;   // sesión mostrada en "Análisis Post-Serie"
+let patronEnModal = null;     // patrón abierto en el modal de patrón
+
+/** Evita que un nombre con < > rompa el HTML al insertarlo en la tabla. */
+function escaparHTML(texto) {
+    const div = document.createElement("div");
+    div.innerText = texto ?? "";
+    return div.innerHTML;
+}
+
+function formatearFecha(iso) {
+    if (!iso) return "--";
+    return new Date(iso).toLocaleString("es-CL", { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** Muestra el error de la API (ej. "Ya existe un paciente con ese RUT"). */
+async function peticionConAviso(endpoint, metodo = "GET", datos = null) {
+    try {
+        return await peticionBackendREST(endpoint, metodo, datos);
+    } catch (err) {
+        alert(`No se pudo completar la operación: ${err.message}`);
+        throw err;
+    }
+}
+
+/* ---------------------- Carga inicial de datos ---------------------- */
+
+async function cargarEjercicios() {
+    ejerciciosBD = await peticionBackendREST("/ejercicios");
+    const select = document.getElementById("selectEjercicioLive");
+    select.innerHTML = ejerciciosBD
+        .map((e) => `<option value="${e.id}">${escaparHTML(e.nombre)}</option>`)
+        .join("");
+    actualizarNombresNodos();
+}
+
+async function cargarPacientes() {
+    pacientesBD = await peticionBackendREST("/pacientes");
+    renderizarTablaPacientes();
+
+    const select = document.getElementById("selectPacienteLive");
+    const seleccionAnterior = select.value;
+    if (pacientesBD.length === 0) {
+        select.innerHTML = `<option value="">Sin pacientes (agregue uno en Gestión de Pacientes)</option>`;
+    } else {
+        select.innerHTML = pacientesBD
+            .map((p) => `<option value="${p.id}">${escaparHTML(p.nombre)}</option>`)
+            .join("");
+        if (pacientesBD.some((p) => String(p.id) === seleccionAnterior)) {
+            select.value = seleccionAnterior;
+        }
+    }
+}
+
+function renderizarTablaPacientes() {
+    const tbody = document.getElementById("tablaPacientesBody");
+    if (pacientesBD.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5" class="table-subtext">No hay pacientes registrados. Use "+ Agregar Paciente".</td></tr>`;
+        return;
+    }
+    tbody.innerHTML = pacientesBD.map((p) => {
+        const datos = [
+            p.estatura_cm ? `${p.estatura_cm} cm` : null,
+            p.peso_kg ? `${p.peso_kg} kg` : null,
+            p.notas_clinicas ? escaparHTML(p.notas_clinicas) : null,
+            `${p.total_sesiones} sesión(es)`
+        ].filter(Boolean).join(" | ");
+        const patron = p.patron_id
+            ? `<span class="badge badge-online">${p.angulo_principal_ref}° (&plusmn;${p.umbral_tolerancia}°)</span>`
+            : `<span class="badge badge-amber">Pendiente</span>`;
+        return `
+            <tr>
+                <td>${escaparHTML(p.rut)}</td>
+                <td>
+                    <strong>${escaparHTML(p.nombre)}</strong>
+                    <span class="table-subtext">${datos}</span>
+                </td>
+                <td>${p.ejercicio_patron ? escaparHTML(p.ejercicio_patron) : "Por asignar"}</td>
+                <td>${patron}</td>
+                <td class="table-actions">
+                    <button class="btn-link text-emerald" onclick="verPatronPaciente(${p.id})">Ver Patrón</button>
+                    <button class="btn-link text-indigo" onclick="consultarHistorialPaciente(${p.id})">Historial</button>
+                    <button class="btn-link" onclick="abrirModalPaciente(${p.id})">Editar</button>
+                    <button class="btn-link text-red" onclick="eliminarPaciente(${p.id})">Eliminar</button>
+                </td>
+            </tr>`;
+    }).join("");
+}
+
+async function cargarDatosIniciales() {
+    try {
+        await cargarEjercicios();
+        await cargarPacientes();
+        seleccionarPacienteEjercicio();
+        const ultima = await peticionBackendREST("/sesiones/ultima");
+        if (ultima) mostrarAnalisisSesion(ultima);
+    } catch (err) {
+        console.warn("API REST no disponible:", err);
+        document.getElementById("tablaPacientesBody").innerHTML =
+            `<tr><td colspan="5" class="text-red">No se pudo conectar con la API (${escaparHTML(err.message)}). ¿Está corriendo servidor.py?</td></tr>`;
+    }
+}
+
+/* ---------------------- Selección en Monitoreo en Vivo ---------------------- */
+
+function idsSeleccionados() {
+    const p = document.getElementById("selectPacienteLive").value;
+    const e = document.getElementById("selectEjercicioLive").value;
+    return {
+        paciente_id: p ? parseInt(p, 10) : null,
+        ejercicio_id: e ? parseInt(e, 10) : null
+    };
+}
+
+/**
+ * Cada ejercicio define en la BD qué mide cada nodo (etiqueta_angulo_1..3).
+ * Nodo 1 = ángulo principal (etiqueta 1). Nodo 2 = etiqueta 3 (inclinación postural)
+ * o, si el ejercicio no la define, etiqueta 2.
+ */
+function etiquetasNodos(ejercicio) {
+    return {
+        nodo1: (ejercicio && ejercicio.etiqueta_angulo_1) || "Ángulo principal",
+        nodo2: (ejercicio && (ejercicio.etiqueta_angulo_3 || ejercicio.etiqueta_angulo_2)) || "Segmento secundario"
+    };
+}
+
+function ejercicioSeleccionado() {
+    return ejerciciosBD.find((e) => e.id === idsSeleccionados().ejercicio_id) || null;
+}
+
+/** Actualiza todos los textos que dependen del ejercicio elegido. */
+function actualizarNombresNodos() {
+    const ejercicio = ejercicioSeleccionado();
+    const etiquetas = etiquetasNodos(ejercicio);
+    document.getElementById("nodoTitulo1").innerText = `Nodo 1: ${etiquetas.nodo1}`;
+    document.getElementById("nodoTitulo2").innerText = `Nodo 2: ${etiquetas.nodo2}`;
+    document.getElementById("infoNodo1Live").innerText = `Nodo 1: ${etiquetas.nodo1} (se compara con el patrón)`;
+    document.getElementById("infoNodo2Live").innerText = `Nodo 2: ${etiquetas.nodo2}`;
+    document.getElementById("descEjercicioLive").innerText = (ejercicio && ejercicio.descripcion) || "";
+    document.getElementById("labelMetricaActiva").innerText = `Evaluando: ${etiquetas.nodo1}`;
+    document.getElementById("txtLabelUnidad").innerText = etiquetas.nodo1.toUpperCase();
+    actualizarIndicadorSegmentos(0, null, null, 10, false);
+}
+
+/** Avisa al servidor qué paciente/ejercicio está activo para que cargue su patrón. */
+function seleccionarPacienteEjercicio() {
+    actualizarNombresNodos();
+    const ids = idsSeleccionados();
+    if (ids.paciente_id === null || ids.ejercicio_id === null) return;
+    if (websocketCliente && websocketCliente.readyState === WebSocket.OPEN) {
+        websocketCliente.send(JSON.stringify({ accion: "SELECCIONAR", ...ids }));
+    }
+}
+
+/** Mensajes del servidor sobre patrón y sesión (llegan por WebSocket). */
+function manejarMensajeSesion(msg) {
+    const info = document.getElementById("infoPatronLive");
+    if (msg.tipo === "patron") {
+        if (msg.existe) {
+            info.innerText = `Patrón guardado: ${msg.angulo_patron}° (±${msg.tolerancia}°)`;
+            document.getElementById("inputTolerancia").value = msg.tolerancia;
+            document.getElementById("lblTol").innerText = `${msg.tolerancia}°`;
+        } else {
+            info.innerText = "Este paciente aún no tiene patrón para este ejercicio: grábelo antes de la serie.";
+        }
+    } else if (msg.tipo === "sesion_iniciada") {
+        info.innerText = msg.guardando
+            ? `Sesión #${msg.sesion_id} en curso: cada repetición se guarda en PostgreSQL.`
+            : "Serie en vivo SIN guardar (sin paciente o sin conexión a la base de datos).";
+    } else if (msg.tipo === "sesion_cerrada") {
+        if (msg.sesion_id) {
+            info.innerText = `Sesión #${msg.sesion_id} guardada con ${msg.repeticiones} repetición(es). Ver "Análisis Post-Serie".`;
+            cargarAnalisisSesion(msg.sesion_id);
+        }
+        cargarPacientes();   // actualiza contador de sesiones y patrón en la tabla
+    }
+}
+
+/* ---------------------- CRUD de Pacientes (RF8) ---------------------- */
+
+function abrirModalPaciente(pacienteId = null) {
+    const form = document.getElementById("formNuevoPaciente");
+    form.reset();
+    document.getElementById("pacienteIdEdicion").value = pacienteId ?? "";
+    document.getElementById("modalPacienteTitulo").innerText = pacienteId ? "Editar Paciente" : "Agregar Nuevo Paciente";
+
+    if (pacienteId) {
+        const p = pacientesBD.find((x) => x.id === pacienteId);
+        document.getElementById("nuevoNombre").value = p.nombre;
+        document.getElementById("nuevoRut").value = p.rut;
+        document.getElementById("nuevaEstatura").value = p.estatura_cm ?? "";
+        document.getElementById("nuevoPeso").value = p.peso_kg ?? "";
+        document.getElementById("nuevasNotas").value = p.notas_clinicas ?? "";
+    }
     document.getElementById("modalPaciente").classList.remove("hidden");
 }
 
@@ -535,62 +701,124 @@ function cerrarModalPaciente() {
 
 async function guardarPaciente(event) {
     event.preventDefault();
-    const nuevoPaciente = {
+    const id = document.getElementById("pacienteIdEdicion").value;
+    const datos = {
         nombre: document.getElementById("nuevoNombre").value,
         rut: document.getElementById("nuevoRut").value,
-        edad: parseInt(document.getElementById("nuevaEdad").value, 10),
-        sexo: document.getElementById("nuevoSexo").value,
-        correo: document.getElementById("nuevoCorreo").value
+        estatura_cm: document.getElementById("nuevaEstatura").value,
+        peso_kg: document.getElementById("nuevoPeso").value,
+        notas_clinicas: document.getElementById("nuevasNotas").value
     };
-
-    // Intenta persistir en el backend de Ignacio si está disponible
     try {
-        await peticionBackendREST("/pacientes", "POST", nuevoPaciente);
+        if (id) {
+            await peticionConAviso(`/pacientes/${id}`, "PUT", datos);
+        } else {
+            await peticionConAviso("/pacientes", "POST", datos);
+        }
     } catch {
-        console.info("Backend offline: agregando paciente en memoria de sesión.");
+        return;   // el modal queda abierto para corregir
     }
-
-    const tbody = document.getElementById("tablaPacientesBody");
-    const tr = document.createElement("tr");
-    tr.innerHTML = `
-        <td>${nuevoPaciente.rut}</td>
-        <td>
-            <strong>${nuevoPaciente.nombre}</strong>
-            <span class="table-subtext">${nuevoPaciente.edad} años | ${nuevoPaciente.sexo} | ${nuevoPaciente.correo}</span>
-        </td>
-        <td>Por asignar</td>
-        <td><span class="badge badge-amber">Pendiente</span></td>
-        <td class="table-actions">
-            <button class="btn-link text-emerald" onclick="verPatronPaciente('${nuevoPaciente.nombre}', 'Por asignar', 10)">Ver Patrón</button>
-            <button class="btn-link text-indigo" onclick="consultarHistorialPaciente('${nuevoPaciente.rut}')">Historial</button>
-            <button class="btn-link text-red" onclick="eliminarFila(this)">Eliminar</button>
-        </td>
-    `;
-    tbody.appendChild(tr);
-
-    const selectLive = document.getElementById("selectPacienteLive");
-    const opt = document.createElement("option");
-    opt.value = Date.now().toString();
-    opt.innerText = nuevoPaciente.nombre;
-    selectLive.appendChild(opt);
-
     cerrarModalPaciente();
+    await cargarPacientes();
+    seleccionarPacienteEjercicio();
 }
 
-function eliminarFila(boton) {
-    if (confirm("¿Está seguro de eliminar este registro de paciente?")) {
-        boton.closest("tr").remove();
+async function eliminarPaciente(pacienteId) {
+    const p = pacientesBD.find((x) => x.id === pacienteId);
+    if (!confirm(`¿Eliminar a ${p.nombre}? Se borrarán también sus patrones y sesiones.`)) return;
+    try {
+        await peticionConAviso(`/pacientes/${pacienteId}`, "DELETE");
+    } catch {
+        return;
     }
+    if (sesionPostSerie && sesionPostSerie.paciente_id === pacienteId) {
+        sesionPostSerie = null;
+        mostrarAnalisisSesion(null);
+    }
+    await cargarPacientes();
+    seleccionarPacienteEjercicio();
 }
 
-function consultarHistorialPaciente(rut) {
-    alert(`Consultando historial de sesiones en PostgreSQL para el RUT ${rut}...`);
+/* ---------------------- Historial de sesiones ---------------------- */
+
+async function consultarHistorialPaciente(pacienteId) {
+    const p = pacientesBD.find((x) => x.id === pacienteId);
+    document.getElementById("historialTitulo").innerText = `Historial de Sesiones - ${p.nombre}`;
+    document.getElementById("historialBody").innerHTML = `<tr><td colspan="6">Cargando...</td></tr>`;
+    document.getElementById("modalHistorial").classList.remove("hidden");
+
+    let sesiones;
+    try {
+        sesiones = await peticionConAviso(`/pacientes/${pacienteId}/sesiones`);
+    } catch {
+        return;
+    }
+    const tbody = document.getElementById("historialBody");
+    if (sesiones.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="table-subtext">Este paciente aún no tiene sesiones.</td></tr>`;
+        return;
+    }
+    tbody.innerHTML = sesiones.map((s) => `
+        <tr>
+            <td>${formatearFecha(s.fecha_hora)}</td>
+            <td>${s.ejercicio ? escaparHTML(s.ejercicio) : "Sin patrón"}</td>
+            <td>${s.total_reps}</td>
+            <td>${s.reps_con_alerta > 0 ? `<span class="text-red">${s.reps_con_alerta}</span>` : "0"}</td>
+            <td>${s.tut_promedio !== null ? `${s.tut_promedio} s` : "--"}</td>
+            <td class="table-actions">
+                <button class="btn-link text-emerald" onclick="abrirSesionDesdeHistorial(${s.id})">Ver Análisis</button>
+                <button class="btn-link text-red" onclick="eliminarSesion(${s.id}, ${pacienteId})">Eliminar</button>
+            </td>
+        </tr>`).join("");
 }
 
-function verPatronPaciente(nombre, ejercicio, tolerancia) {
-    document.getElementById("patronModalTitle").innerText = `Patrón Biomecánico - ${nombre}`;
-    document.getElementById("patronModalSub").innerText = `Ejercicio: ${ejercicio} | Curva de referencia en PostgreSQL`;
-    document.getElementById("patronTolInput").value = tolerancia;
+function cerrarModalHistorial() {
+    document.getElementById("modalHistorial").classList.add("hidden");
+}
+
+async function abrirSesionDesdeHistorial(sesionId) {
+    await cargarAnalisisSesion(sesionId);
+    cerrarModalHistorial();
+    cambiarTab("tabPostSerie");
+}
+
+async function eliminarSesion(sesionId, pacienteId) {
+    if (!confirm("¿Eliminar esta sesión y todas sus repeticiones?")) return;
+    try {
+        await peticionConAviso(`/sesiones/${sesionId}`, "DELETE");
+    } catch {
+        return;
+    }
+    if (sesionPostSerie && sesionPostSerie.id === sesionId) {
+        sesionPostSerie = null;
+        mostrarAnalisisSesion(null);
+    }
+    await cargarPacientes();
+    consultarHistorialPaciente(pacienteId);
+}
+
+/* ---------------------- Patrón del paciente (RF4) ---------------------- */
+
+async function verPatronPaciente(pacienteId) {
+    const p = pacientesBD.find((x) => x.id === pacienteId);
+    const ejercicioId = idsSeleccionados().ejercicio_id;
+    const ejercicio = ejerciciosBD.find((e) => e.id === ejercicioId);
+
+    try {
+        patronEnModal = await peticionConAviso(`/pacientes/${pacienteId}/patron?ejercicio_id=${ejercicioId}`);
+    } catch {
+        return;
+    }
+
+    document.getElementById("patronModalTitle").innerText = `Patrón Biomecánico - ${p.nombre}`;
+    const sub = document.getElementById("patronModalSub");
+    if (patronEnModal) {
+        const incl = patronEnModal.inclinacion_postur_ref !== null ? ` | ${etiquetasNodos(ejercicio).nodo2} máx: ${patronEnModal.inclinacion_postur_ref}°` : "";
+        sub.innerText = `Ejercicio: ${ejercicio ? ejercicio.nombre : "--"} | Peak de referencia: ${patronEnModal.angulo_principal_ref}°${incl} (forma de la curva ilustrativa)`;
+        document.getElementById("patronTolInput").value = patronEnModal.umbral_tolerancia;
+    } else {
+        sub.innerText = `Ejercicio: ${ejercicio ? ejercicio.nombre : "--"} | Sin patrón grabado: use "Grabar Repetición Patrón" en Monitoreo en Vivo.`;
+    }
     document.getElementById("modalPatron").classList.remove("hidden");
 
     const ctxP = document.getElementById("patronBaseChart").getContext("2d");
@@ -598,27 +826,27 @@ function verPatronPaciente(nombre, ejercicio, tolerancia) {
         chartPatronBase.destroy();
     }
 
-    const puntosX = Array.from({ length: 40 }, (_, i) => `${i * 2.5}%`);
-    const curvaPatron = puntosX.map((_, i) => 45 + 35 * Math.sin(i * 0.16));
+    // Se guarda el peak de la repetición patrón; dibujamos la subida y bajada hasta ese peak
+    const peak = patronEnModal ? patronEnModal.angulo_principal_ref : 0;
+    const tol = patronEnModal ? patronEnModal.umbral_tolerancia : 0;
+    const puntosX = Array.from({ length: 41 }, (_, i) => `${i * 2.5}%`);
+    const curva = puntosX.map((_, i) => peak * Math.sin(Math.PI * i / 40));
 
     chartPatronBase = new Chart(ctxP, {
         type: "line",
         data: {
             labels: puntosX,
-            datasets: [{
-                label: "Trayectoria Patrón (°)",
-                data: curvaPatron,
-                borderColor: "#10b981",
-                borderWidth: 2,
-                tension: 0.4,
-                fill: false
-            }]
+            datasets: [
+                { label: "Trayectoria Patrón (°)", data: curva, borderColor: "#10b981", borderWidth: 2, tension: 0.4, pointRadius: 0 },
+                { label: "Límite superior", data: puntosX.map(() => peak + tol), borderColor: "#ef4444", borderDash: [4, 4], borderWidth: 1, pointRadius: 0 },
+                { label: "Límite inferior", data: puntosX.map(() => Math.max(15, peak - tol)), borderColor: "#f59e0b", borderDash: [4, 4], borderWidth: 1, pointRadius: 0 }
+            ]
         },
         options: {
             responsive: true,
             maintainAspectRatio: false,
             scales: {
-                y: { min: 0, max: 100, grid: { color: "#334155" } },
+                y: { min: 0, suggestedMax: 120, grid: { color: "#334155" } },
                 x: { grid: { display: false } }
             },
             plugins: { legend: { display: false } }
@@ -631,38 +859,165 @@ function cerrarModalPatron() {
 }
 
 function solicitarRegrabacionPatron() {
-    alert("Iniciando modo de grabación de patrón. Ejecute 1 repetición con técnica correcta.");
+    cerrarModalPatron();
+    cambiarTab("tabLive");
+    alert("Inicie la serie, calibre y presione 'Grabar Repetición Patrón'. El patrón anterior queda en el historial (inactivo).");
 }
 
-function guardarHolguraPatron() {
-    const tol = document.getElementById("patronTolInput").value;
-    alert(`Tolerancia de ±${tol}° actualizada en PostgreSQL.`);
+async function guardarHolguraPatron() {
+    if (!patronEnModal) {
+        alert("Este paciente no tiene patrón grabado para el ejercicio seleccionado.");
+        return;
+    }
+    const tol = parseFloat(document.getElementById("patronTolInput").value);
+    try {
+        await peticionConAviso(`/patrones/${patronEnModal.id}`, "PUT", { umbral_tolerancia: tol });
+    } catch {
+        return;
+    }
     cerrarModalPatron();
+    await cargarPacientes();
+    seleccionarPacienteEjercicio();   // el servidor recarga la nueva tolerancia
+}
+
+/* ---------------------- Análisis Post-Serie (RF6 / RF7) ---------------------- */
+
+async function cargarAnalisisSesion(sesionId) {
+    try {
+        mostrarAnalisisSesion(await peticionBackendREST(`/sesiones/${sesionId}`));
+    } catch (err) {
+        console.warn("No se pudo cargar la sesión", err);
+    }
+}
+
+function calcularResumen(reps) {
+    const tuts = reps.map((r) => r.tiempo_bajo_tension || 0);
+    const total = tuts.reduce((a, b) => a + b, 0);
+    const validas = reps.filter((r) => !r.tuvo_alerta).length;
+    const fatiga = (reps.length >= 2 && tuts[0] > 0)
+        ? Math.round(((tuts[tuts.length - 1] - tuts[0]) / tuts[0]) * 100)
+        : null;
+    return {
+        total,
+        promedio: reps.length ? total / reps.length : 0,
+        validas,
+        eficiencia: reps.length ? Math.round((validas / reps.length) * 100) : 0,
+        fatiga
+    };
+}
+
+function mostrarAnalisisSesion(sesion) {
+    sesionPostSerie = sesion;
+    const subtitulo = document.getElementById("postSerieSubtitulo");
+    const grid = document.getElementById("repsGrid");
+
+    if (!sesion) {
+        subtitulo.innerText = "Aún no hay una serie cargada. Termine una serie o abra una desde el Historial del paciente.";
+        grid.innerHTML = "";
+        chartTut.data.labels = [];
+        chartTut.data.datasets[0].data = [];
+        chartTut.update();
+        ["kpiTutTotal", "kpiTutPromedio", "kpiEficiencia"].forEach((id) => { document.getElementById(id).innerText = "--"; });
+        document.getElementById("badgeFatiga").innerHTML = "Índice de Fatiga: <strong>--</strong>";
+        return;
+    }
+
+    const reps = sesion.repeticiones;
+    const etq = etiquetasNodos(sesion);
+    subtitulo.innerHTML = `Paciente: <strong class="text-emerald">${escaparHTML(sesion.paciente)}</strong> |
+        Ejercicio: ${escaparHTML(sesion.ejercicio || "Sin patrón")} | Fecha: ${formatearFecha(sesion.fecha_hora)} | Sesión #${sesion.id}
+        ${sesion.angulo_principal_ref !== null ? ` | Patrón: ${sesion.angulo_principal_ref}° ±${sesion.umbral_tolerancia}°` : ""}`;
+
+    grid.innerHTML = reps.length === 0
+        ? `<p class="card-subtitle">Esta sesión no tiene repeticiones registradas.</p>`
+        : reps.map((r) => {
+            const falla = r.tuvo_alerta;
+            const desv = r.desviacion_patron !== null ? ` | Desviación vs patrón: ${r.desviacion_patron}°` : "";
+            const lineaNodo2 = r.inclinacion_postural_max !== null ? `<p class="rep-dev">${escaparHTML(etq.nodo2)} máx: ${r.inclinacion_postural_max}°</p>` : "";
+            return `
+                <div class="rep-card ${falla ? "rep-card-fail" : ""}">
+                    <div class="rep-header ${falla ? "text-red" : ""}">
+                        <span>Repetición ${r.num_repeticion}</span>
+                        ${falla ? `<strong>${escaparHTML(r.motivo_alerta || "FALLA")}</strong>` : `<span class="text-emerald">TÉCNICA OK</span>`}
+                    </div>
+                    <p class="rep-time ${falla ? "text-red" : "text-emerald"}">${r.tiempo_bajo_tension} s</p>
+                    <p class="rep-dev ${falla ? "text-red-light" : ""}">${escaparHTML(etq.nodo1)} máx: ${r.angulo_principal_max}°${desv}</p>
+                    ${lineaNodo2}
+                </div>`;
+        }).join("");
+
+    chartTut.data.labels = reps.map((r) => `Rep ${r.num_repeticion}${r.tuvo_alerta ? " (Falla)" : ""}`);
+    chartTut.data.datasets[0].data = reps.map((r) => r.tiempo_bajo_tension);
+    chartTut.data.datasets[0].backgroundColor = reps.map((r) => (r.tuvo_alerta ? "#ef4444" : "#10b981"));
+    chartTut.update();
+
+    const res = calcularResumen(reps);
+    document.getElementById("kpiTutTotal").innerText = `${res.total.toFixed(1)} segundos`;
+    document.getElementById("kpiTutPromedio").innerText = `${res.promedio.toFixed(2)} segundos`;
+    document.getElementById("kpiEficiencia").innerText = `${res.eficiencia}% (${res.validas}/${reps.length} Reps Validadas)`;
+    const badge = document.getElementById("badgeFatiga");
+    if (res.fatiga === null) {
+        badge.className = "badge badge-neutral";
+        badge.innerHTML = "Índice de Fatiga: <strong>--</strong>";
+    } else {
+        badge.className = res.fatiga > 20 ? "badge badge-amber" : "badge badge-online";
+        badge.innerHTML = `Índice de Fatiga: <strong>${res.fatiga > 0 ? "+" : ""}${res.fatiga}% Duración</strong>`;
+    }
 }
 
 function exportarCSV() {
-    const filas = [
-        ["ID_Sesion", "Fecha", "Paciente", "RUT", "Repeticion", "Duracion_TUT_s", "Desviacion_Max_deg", "Estado_Biomecanico"],
-        ["UDP-892", "2026-10-30", "Juan Fuentes", "19.876.543-2", 1, 2.5, 3.2, "Correcta"],
-        ["UDP-892", "2026-10-30", "Juan Fuentes", "19.876.543-2", 2, 2.8, 4.1, "Correcta"],
-        ["UDP-892", "2026-10-30", "Juan Fuentes", "19.876.543-2", 3, 3.4, 6.8, "Correcta"],
-        ["UDP-892", "2026-10-30", "Juan Fuentes", "19.876.543-2", 4, 4.2, 14.8, "Falla Biomecanica"]
-    ];
-
-    let contenidoCSV = "data:text/csv;charset=utf-8,";
-    filas.forEach((fila) => {
-        contenidoCSV += fila.join(",") + "\n";
+    if (!sesionPostSerie || sesionPostSerie.repeticiones.length === 0) {
+        alert("No hay una sesión con repeticiones cargada para exportar.");
+        return;
+    }
+    const s = sesionPostSerie;
+    const fecha = (s.fecha_hora || "").slice(0, 10);
+    const etq = etiquetasNodos(s);
+    const filas = [["ID_Sesion", "Fecha", "Paciente", "RUT", "Ejercicio", "Repeticion", "TUT_s",
+        `${etq.nodo1} max (deg)`, "Desviacion_Patron_deg", `${etq.nodo2} max (deg)`, "Alerta", "Motivo"]];
+    s.repeticiones.forEach((r) => {
+        filas.push([s.id, fecha, s.paciente, s.rut, s.ejercicio || "", r.num_repeticion, r.tiempo_bajo_tension,
+            r.angulo_principal_max, r.desviacion_patron ?? "", r.inclinacion_postural_max ?? "",
+            r.tuvo_alerta ? "Si" : "No", r.motivo_alerta || ""]);
     });
+    const csv = filas.map((f) => f.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
 
+    const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" });
     const enlace = document.createElement("a");
-    enlace.setAttribute("href", encodeURI(contenidoCSV));
-    enlace.setAttribute("download", "reporte_biomecanico_juan_fuentes.csv");
+    enlace.href = URL.createObjectURL(blob);
+    enlace.download = `sesion_${s.id}_${s.paciente.replace(/\s+/g, "_")}.csv`;
     document.body.appendChild(enlace);
     enlace.click();
     document.body.removeChild(enlace);
 }
 
 function abrirModalReporte() {
+    const s = sesionPostSerie;
+    if (!s) {
+        alert("Primero cargue una sesión (termine una serie o ábrala desde el Historial).");
+        return;
+    }
+    document.getElementById("reporteFecha").innerText = formatearFecha(s.fecha_hora);
+    document.getElementById("reporteSesionId").innerText = `#${s.id}`;
+    document.getElementById("reportePaciente").innerText = s.paciente;
+    document.getElementById("reporteRut").innerText = s.rut;
+    document.getElementById("reporteEjercicio").innerText = s.ejercicio || "Sin patrón";
+
+    document.getElementById("reporteTablaBody").innerHTML = s.repeticiones.map((r) => `
+        <tr>
+            <td>Repetición ${r.num_repeticion}</td>
+            <td>${r.tiempo_bajo_tension} s</td>
+            <td>${r.angulo_principal_max}°${r.desviacion_patron !== null ? ` / ${r.desviacion_patron}°` : ""}</td>
+            <td class="${r.tuvo_alerta ? "report-fail" : "report-ok"}">${r.tuvo_alerta ? `Falla: ${escaparHTML(r.motivo_alerta || "")}` : "Técnica Correcta"}</td>
+        </tr>`).join("");
+
+    const res = calcularResumen(s.repeticiones);
+    const fallas = s.repeticiones.filter((r) => r.tuvo_alerta).map((r) => r.num_repeticion);
+    let obs = `Se registraron ${s.repeticiones.length} repeticiones, ${res.validas} con técnica correcta (${res.eficiencia}%). `;
+    if (res.fatiga !== null) obs += `La duración de la última repetición varió ${res.fatiga > 0 ? "+" : ""}${res.fatiga}% respecto de la primera (índice de fatiga). `;
+    if (fallas.length) obs += `Se emitieron alertas en la(s) repetición(es) ${fallas.join(", ")}.`;
+    document.getElementById("reporteObservacion").innerText = obs;
+
     document.getElementById("modalReporte").classList.remove("hidden");
 }
 
@@ -670,14 +1025,118 @@ function cerrarModalReporte() {
     document.getElementById("modalReporte").classList.add("hidden");
 }
 
-// Intentar conexión silenciosa con el backend al cargar el DOM
+// Al cargar la página: conectar WebSocket y traer los datos de PostgreSQL
 document.addEventListener("DOMContentLoaded", () => {
     conectarWebSocketServidor();
+    cargarDatosIniciales();
 });
 
 /* ============================================================================
- * VISUALIZADOR BIOMECÁNICO 2D (CANVAS)
+ * INDICADOR DE ORIENTACIÓN DE LOS 2 SEGMENTOS (CANVAS)
+ * Muestra el ángulo de cada nodo respecto de su posición calibrada (0°).
+ * No dibuja un cuerpo: sirve igual para cualquier ejercicio.
  * ============================================================================ */
+function dibujarDial(ctx, cx, cy, radio, titulo, angulo, patron, tolerancia, color) {
+    // Medidor semicircular: 0° (posición calibrada) a la izquierda, 90° arriba, 180° a la derecha
+    const punto = (deg, r) => {
+        const rad = (deg * Math.PI) / 180;
+        return { x: cx - r * Math.cos(rad), y: cy - r * Math.sin(rad) };
+    };
+    const arco = (desde, hasta, r, estilo, grosor) => {
+        ctx.beginPath();
+        for (let d = desde; d <= hasta; d += 2) {
+            const p = punto(d, r);
+            if (d === desde) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+        }
+        ctx.strokeStyle = estilo;
+        ctx.lineWidth = grosor;
+        ctx.stroke();
+    };
+
+    ctx.save();
+    ctx.lineCap = "round";
+    arco(0, 180, radio, "#334155", 6);                       // escala 0°-180°
+
+    if (typeof patron === "number") {                         // banda de tolerancia del patrón
+        const min = Math.max(0, patron - tolerancia);
+        const max = Math.min(180, patron + tolerancia);
+        arco(Math.round(min), Math.round(max), radio, "rgba(148, 163, 184, 0.55)", 10);
+        const p = punto(patron, radio + 8);
+        const q = punto(patron, radio - 8);
+        ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(p.x, p.y);
+        ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 2; ctx.stroke();
+    }
+
+    if (typeof angulo === "number") {                         // aguja con el ángulo actual
+        const fin = punto(Math.max(0, Math.min(180, angulo)), radio - 4);
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(fin.x, fin.y);
+        ctx.strokeStyle = color; ctx.lineWidth = 6; ctx.stroke();
+    }
+    ctx.beginPath(); ctx.arc(cx, cy, 6, 0, Math.PI * 2); ctx.fillStyle = "#38bdf8"; ctx.fill();
+
+    ctx.fillStyle = "#e2e8f0";
+    ctx.font = "600 12px sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText(titulo, 8, cy - radio - 14);
+    ctx.font = "700 18px sans-serif";
+    ctx.fillStyle = typeof angulo === "number" ? color : "#64748b";
+    ctx.textAlign = "right";
+    ctx.fillText(typeof angulo === "number" ? `${angulo.toFixed(1)}°` : "--", 292, cy - radio - 12);
+    ctx.restore();
+}
+
+/* ----------------------------------------------------------------------------
+ * Visualización según el ejercicio:
+ *   - Ejercicios con figura 2D propia (sentadilla, curl): se dibuja el monito.
+ *   - Cualquier otro ejercicio: medidores genéricos de los 2 nodos.
+ * Para agregar la figura de un ejercicio nuevo, sumar una entrada en FIGURAS_2D.
+ * -------------------------------------------------------------------------- */
+const FIGURAS_2D = {
+    sentadilla: { titulo: "Simulación Postural 2D (Vista Lateral)", dibujar: dibujarSentadilla },
+    curl: { titulo: "Simulación Postural 2D (Vista Lateral)", dibujar: dibujarCurl }
+};
+
+function figuraDelEjercicio(ejercicio) {
+    if (!ejercicio || !ejercicio.nombre) return null;
+    const nombre = ejercicio.nombre.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const clave = Object.keys(FIGURAS_2D).find((k) => nombre.includes(k));
+    return clave ? FIGURAS_2D[clave] : null;
+}
+
+function actualizarIndicadorSegmentos(anguloNodo1, anguloNodo2, patron, tolerancia = 10, hayError = false) {
+    const canvas = document.getElementById("avatarCanvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    const ejercicio = ejercicioSeleccionado();
+    const figura = figuraDelEjercicio(ejercicio);
+    const titulo = document.getElementById("tituloVisual");
+
+    if (figura) {
+        if (titulo) titulo.innerText = figura.titulo;
+        const ref = (typeof patron === "number") ? patron : anguloNodo1;
+        figura.dibujar(ctx, anguloNodo1 || 0, anguloNodo2, ref, hayError);
+        return;
+    }
+
+    if (titulo) titulo.innerText = "Orientación de los Segmentos";
+    const etiquetas = etiquetasNodos(ejercicio);
+    const color = hayError ? "#ef4444" : "#10b981";
+    dibujarDial(ctx, 150, 140, 105, `Nodo 1: ${etiquetas.nodo1}`, anguloNodo1, patron, tolerancia, color);
+    dibujarDial(ctx, 150, 302, 105, `Nodo 2: ${etiquetas.nodo2}`, anguloNodo2, null, 0, "#10b981");
+}
+
+function dibujarSuelo(ctx) {
+    ctx.strokeStyle = "#334155";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(30, 285);
+    ctx.lineTo(270, 285);
+    ctx.stroke();
+}
+
+/* ---- Sentadilla: Nodo 1 = flexión de muslo, Nodo 2 = inclinación de tronco ---- */
 function dibujarCuerpo(ctx, angTibiaDeg, angFemurDeg, color, esFantasma = false, angTorsoDeg = null) {
     const radTibia = (angTibiaDeg * Math.PI) / 180;
     const radFemur = (angFemurDeg * Math.PI) / 180;
@@ -744,37 +1203,73 @@ function dibujarCuerpo(ctx, angTibiaDeg, angFemurDeg, color, esFantasma = false,
     ctx.restore();
 }
 
-function actualizarAvatarDesdeAngulo(anguloActual, anguloPatron, tolerancia = 10, anguloEspalda = null) {
-    const canvas = document.getElementById('avatarCanvas');
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-
-    const ref = (typeof anguloPatron === 'number') ? anguloPatron : anguloActual;
-    const hayError = Math.abs(anguloActual - ref) > tolerancia;
-
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.strokeStyle = '#334155';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(30, 285);
-    ctx.lineTo(270, 285);
-    ctx.stroke();
-
-    const tibiaPatron = ref * 0.32;
-    const femurPatron = ref * 0.85;
-    const tibiaActual = anguloActual * 0.32;
-    const femurActual = anguloActual * 0.85;
-
+function dibujarSentadilla(ctx, anguloActual, anguloNodo2, ref, hayError) {
+    dibujarSuelo(ctx);
     // 1. Sombra del patrón ideal
-    dibujarCuerpo(ctx, tibiaPatron, femurPatron, 'rgba(148, 163, 184, 0.35)', true, null);
-
-    // 2. Usuario en vivo (piernas con Nodo 1, espalda con Nodo 2)
-    const colorUsuario = hayError ? '#ef4444' : '#10b981';
-    dibujarCuerpo(ctx, tibiaActual, femurActual, colorUsuario, false, anguloEspalda);
+    dibujarCuerpo(ctx, ref * 0.32, ref * 0.85, "rgba(148, 163, 184, 0.35)", true, null);
+    // 2. Paciente en vivo (piernas con Nodo 1, tronco con Nodo 2)
+    const color = hayError ? "#ef4444" : "#10b981";
+    dibujarCuerpo(ctx, anguloActual * 0.32, anguloActual * 0.85, color, false, anguloNodo2);
 }
-// 2. Para que el muñeco 2D aparezca siempre de pie antes de apretar el simulaciion
-window.addEventListener('DOMContentLoaded', () => {
-  actualizarAvatarDesdeAngulo(5, 5, 10);
+
+/* ---- Curl de bíceps: Nodo 1 = flexión de codo, Nodo 2 = inclinación de tronco ---- */
+function dibujarBrazo(ctx, anguloCodo, anguloTronco, color, esFantasma) {
+    const cadera = { x: 125, y: 195 };
+    const L_tronco = 95, L_brazo = 62, L_antebrazo = 58;
+    const radTronco = ((anguloTronco || 0) * Math.PI) / 180;
+    const hombro = { x: cadera.x + L_tronco * Math.sin(radTronco), y: cadera.y - L_tronco * Math.cos(radTronco) };
+    // El brazo cuelga levemente adelantado respecto del tronco para que se distinga
+    const radBrazo = radTronco - 0.2;
+    const codo = { x: hombro.x - L_brazo * Math.sin(radBrazo), y: hombro.y + L_brazo * Math.cos(radBrazo) };
+    // 0° = antebrazo colgando; al flexionar el codo sube hacia adelante
+    const radCodo = (Math.max(0, Math.min(160, anguloCodo)) * Math.PI) / 180 - radBrazo;
+    const mano = { x: codo.x + L_antebrazo * Math.sin(radCodo), y: codo.y + L_antebrazo * Math.cos(radCodo) };
+
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    if (esFantasma) ctx.setLineDash([6, 6]);
+
+    if (!esFantasma) {
+        ctx.lineWidth = 10;                                   // piernas y tronco
+        ctx.beginPath();
+        ctx.moveTo(cadera.x - 14, 283); ctx.lineTo(cadera.x, cadera.y); ctx.lineTo(cadera.x + 14, 283);
+        ctx.moveTo(cadera.x, cadera.y); ctx.lineTo(hombro.x, hombro.y);
+        ctx.stroke();
+        ctx.beginPath();                                      // cabeza
+        ctx.arc(hombro.x + 22 * Math.sin(radTronco), hombro.y - 24 * Math.cos(radTronco), 14, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    ctx.lineWidth = esFantasma ? 5 : 7;                       // brazo y antebrazo
+    ctx.beginPath();
+    ctx.moveTo(hombro.x, hombro.y); ctx.lineTo(codo.x, codo.y); ctx.lineTo(mano.x, mano.y);
+    ctx.stroke();
+    ctx.lineWidth = esFantasma ? 4 : 6;                       // mancuerna
+    ctx.beginPath();
+    ctx.moveTo(mano.x - 12, mano.y); ctx.lineTo(mano.x + 12, mano.y);
+    ctx.stroke();
+    ctx.lineWidth = esFantasma ? 8 : 12;
+    ctx.beginPath();
+    ctx.moveTo(mano.x - 14, mano.y); ctx.lineTo(mano.x - 10, mano.y);
+    ctx.moveTo(mano.x + 10, mano.y); ctx.lineTo(mano.x + 14, mano.y);
+    ctx.stroke();
+    if (!esFantasma) {
+        ctx.fillStyle = "#38bdf8";
+        ctx.beginPath(); ctx.arc(codo.x, codo.y, 5, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+}
+
+function dibujarCurl(ctx, anguloActual, anguloNodo2, ref, hayError) {
+    dibujarSuelo(ctx);
+    dibujarBrazo(ctx, ref, anguloNodo2, "rgba(148, 163, 184, 0.35)", true);
+    dibujarBrazo(ctx, anguloActual, anguloNodo2, hayError ? "#ef4444" : "#10b981", false);
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+    actualizarIndicadorSegmentos(0, null, null, 10, false);
 });
 
 let serieRealActiva = false;
@@ -793,7 +1288,11 @@ function toggleSerieReal() {
     const btn = document.getElementById("btnControlSerie");
 
     if (serieRealActiva) {
-        websocketCliente.send(JSON.stringify({ accion: "START" }));
+        const ids = idsSeleccionados();
+        if (ids.paciente_id === null) {
+            alert("No hay paciente seleccionado: la serie se mostrará en vivo pero NO se guardará en la base de datos.");
+        }
+        websocketCliente.send(JSON.stringify({ accion: "START", ...ids }));
         btn.innerText = "Detener Serie";
         btn.className = "btn btn-amber";
         actualizarEstadoConexionUI(true, "Serie Activa (100 Hz UDP)");

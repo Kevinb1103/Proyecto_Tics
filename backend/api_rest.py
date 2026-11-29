@@ -1,0 +1,252 @@
+"""
+API REST de BeepMotion (CRUD sobre PostgreSQL - RF8).
+
+Usa solo la librería estándar de Python (http.server), sin frameworks.
+servidor.py la arranca en un hilo aparte, así las consultas a la base de
+datos nunca frenan el bucle de 100 Hz ni la alerta de 200 ms.
+
+Además sirve la página web: abrir http://127.0.0.1:8001 en el navegador.
+
+Rutas:
+    GET    /api/ejercicios
+    GET    /api/pacientes
+    POST   /api/pacientes
+    GET    /api/pacientes/<id>
+    PUT    /api/pacientes/<id>
+    DELETE /api/pacientes/<id>
+    GET    /api/pacientes/<id>/sesiones
+    GET    /api/pacientes/<id>/patron?ejercicio_id=<id>
+    PUT    /api/patrones/<id>                 (body: {"umbral_tolerancia": 12})
+    GET    /api/sesiones/ultima?paciente_id=<id>
+    GET    /api/sesiones/<id>
+    PUT    /api/sesiones/<id>                 (body: {"observaciones": "..."})
+    DELETE /api/sesiones/<id>
+"""
+
+import json
+import os
+from datetime import date, datetime
+from decimal import Decimal
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
+
+import psycopg2
+import psycopg2.errors
+
+from db import database as db
+
+API_HOST = "0.0.0.0"
+API_PORT = 8001
+CARPETA_FRONTEND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "frontend")
+
+
+class ErrorPeticion(Exception):
+    """Error de datos enviados por el cliente (responde 400/404/409)."""
+
+    def __init__(self, codigo, mensaje):
+        super().__init__(mensaje)
+        self.codigo = codigo
+
+
+def a_json(valor):
+    """json.dumps no sabe convertir fechas ni Decimal; esta función le enseña."""
+    if isinstance(valor, (datetime, date)):
+        return valor.isoformat()
+    if isinstance(valor, Decimal):
+        return float(valor)
+    raise TypeError(f"No se puede convertir {type(valor)} a JSON")
+
+
+def numero_o_none(valor):
+    if valor in (None, ""):
+        return None
+    try:
+        return float(valor)
+    except (TypeError, ValueError):
+        raise ErrorPeticion(400, f"'{valor}' no es un número válido")
+
+
+def leer_datos_paciente(cuerpo):
+    nombre = (cuerpo.get("nombre") or "").strip()
+    rut = (cuerpo.get("rut") or "").strip()
+    if not nombre or not rut:
+        raise ErrorPeticion(400, "Nombre y RUT son obligatorios")
+    return {
+        "nombre": nombre,
+        "rut": rut,
+        "estatura_cm": numero_o_none(cuerpo.get("estatura_cm")),
+        "peso_kg": numero_o_none(cuerpo.get("peso_kg")),
+        "notas_clinicas": (cuerpo.get("notas_clinicas") or "").strip() or None,
+    }
+
+
+def entero(texto):
+    try:
+        return int(texto)
+    except (TypeError, ValueError):
+        raise ErrorPeticion(400, f"'{texto}' no es un id válido")
+
+
+# -----------------------------------------------------------------------------
+# Enrutador: decide qué función de la BD llamar según el método y la URL
+# -----------------------------------------------------------------------------
+
+def atender(metodo, partes, query, cuerpo):
+    """partes = ruta dividida, ej: /api/pacientes/3/sesiones -> ['pacientes', '3', 'sesiones']"""
+
+    if partes == ["ejercicios"] and metodo == "GET":
+        return 200, db.listar_ejercicios()
+
+    # ---------------- Pacientes ----------------
+    if partes and partes[0] == "pacientes":
+        if len(partes) == 1:
+            if metodo == "GET":
+                return 200, db.listar_pacientes()
+            if metodo == "POST":
+                return 201, db.crear_paciente(**leer_datos_paciente(cuerpo))
+
+        if len(partes) >= 2:
+            paciente_id = entero(partes[1])
+
+            if len(partes) == 2:
+                if metodo == "GET":
+                    paciente = db.obtener_paciente(paciente_id)
+                    if paciente is None:
+                        raise ErrorPeticion(404, "Paciente no encontrado")
+                    return 200, paciente
+                if metodo == "PUT":
+                    paciente = db.actualizar_paciente(paciente_id, **leer_datos_paciente(cuerpo))
+                    if not isinstance(paciente, dict):
+                        raise ErrorPeticion(404, "Paciente no encontrado")
+                    return 200, paciente
+                if metodo == "DELETE":
+                    if db.eliminar_paciente(paciente_id) == 0:
+                        raise ErrorPeticion(404, "Paciente no encontrado")
+                    return 200, {"ok": True}
+
+            if len(partes) == 3 and partes[2] == "sesiones" and metodo == "GET":
+                return 200, db.listar_sesiones(paciente_id)
+
+            if len(partes) == 3 and partes[2] == "patron" and metodo == "GET":
+                ejercicio_id = entero(query.get("ejercicio_id", [None])[0])
+                return 200, db.patron_activo(paciente_id, ejercicio_id)
+
+    # ---------------- Patrones ----------------
+    if len(partes) == 2 and partes[0] == "patrones" and metodo == "PUT":
+        tolerancia = numero_o_none(cuerpo.get("umbral_tolerancia"))
+        if tolerancia is None or not (1 <= tolerancia <= 45):
+            raise ErrorPeticion(400, "La tolerancia debe estar entre 1° y 45°")
+        patron = db.actualizar_tolerancia_patron(entero(partes[1]), tolerancia)
+        if not isinstance(patron, dict):
+            raise ErrorPeticion(404, "Patrón no encontrado")
+        return 200, patron
+
+    # ---------------- Sesiones ----------------
+    if partes and partes[0] == "sesiones":
+        if partes == ["sesiones", "ultima"] and metodo == "GET":
+            pid = query.get("paciente_id", [None])[0]
+            sesion_id = db.ultima_sesion_con_datos(entero(pid) if pid else None)
+            return 200, (db.detalle_sesion(sesion_id) if sesion_id else None)
+
+        if len(partes) == 2:
+            sesion_id = entero(partes[1])
+            if metodo == "GET":
+                sesion = db.detalle_sesion(sesion_id)
+                if sesion is None:
+                    raise ErrorPeticion(404, "Sesión no encontrada")
+                return 200, sesion
+            if metodo == "PUT":
+                return 200, db.actualizar_observaciones_sesion(sesion_id, cuerpo.get("observaciones"))
+            if metodo == "DELETE":
+                if db.eliminar_sesion(sesion_id) == 0:
+                    raise ErrorPeticion(404, "Sesión no encontrada")
+                return 200, {"ok": True}
+
+    raise ErrorPeticion(404, f"Ruta no encontrada: {metodo} /api/{'/'.join(partes)}")
+
+
+# -----------------------------------------------------------------------------
+# Manejador HTTP
+# -----------------------------------------------------------------------------
+
+class ManejadorAPI(SimpleHTTPRequestHandler):
+
+    def _responder(self, codigo, datos):
+        cuerpo = json.dumps(datos, default=a_json, ensure_ascii=False).encode("utf-8")
+        self.send_response(codigo)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(cuerpo)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(cuerpo)
+
+    def _procesar(self, metodo):
+        url = urlparse(self.path)
+        partes = [p for p in url.path.split("/") if p][1:]   # quita el "api" inicial
+        query = parse_qs(url.query)
+
+        try:
+            cuerpo = {}
+            largo = int(self.headers.get("Content-Length") or 0)
+            if largo > 0:
+                cuerpo = json.loads(self.rfile.read(largo).decode("utf-8"))
+
+            codigo, datos = atender(metodo, partes, query, cuerpo)
+            self._responder(codigo, datos)
+
+        except ErrorPeticion as e:
+            self._responder(e.codigo, {"error": str(e)})
+        except json.JSONDecodeError:
+            self._responder(400, {"error": "El cuerpo no es JSON válido"})
+        except psycopg2.errors.UniqueViolation:
+            self._responder(409, {"error": "Ya existe un paciente con ese RUT"})
+        except (db.ErrorBaseDatos, psycopg2.OperationalError) as e:
+            print(f"[API] Sin conexión a la BD: {e}")
+            self._responder(503, {"error": "No hay conexión con la base de datos"})
+        except Exception as e:
+            print(f"[API] Error inesperado en {metodo} {self.path}: {e!r}")
+            self._responder(500, {"error": f"Error interno: {e}"})
+
+    def _es_api(self):
+        return self.path == "/api" or self.path.startswith("/api/")
+
+    def do_GET(self):
+        if self._es_api():
+            self._procesar("GET")
+        else:
+            super().do_GET()   # archivos de la carpeta frontend (index.html, js, css)
+
+    def do_POST(self):
+        self._procesar("POST")
+
+    def do_PUT(self):
+        self._procesar("PUT")
+
+    def do_DELETE(self):
+        self._procesar("DELETE")
+
+    def do_OPTIONS(self):
+        # "Preflight" CORS: el navegador pregunta antes de un POST/PUT/DELETE con JSON
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.end_headers()
+
+    def log_message(self, formato, *args):
+        # Solo mostramos las llamadas a la API, no cada archivo estático
+        if self._es_api():
+            print(f"[API] {self.command} {self.path} -> {args[1] if len(args) > 1 else ''}")
+
+
+def iniciar_api():
+    manejador = partial(ManejadorAPI, directory=os.path.abspath(CARPETA_FRONTEND))
+    servidor = ThreadingHTTPServer((API_HOST, API_PORT), manejador)
+    print(f"API REST + página web en http://127.0.0.1:{API_PORT}")
+    servidor.serve_forever()
+
+
+if __name__ == "__main__":
+    # Se puede correr sola para probar el CRUD sin los nodos
+    iniciar_api()

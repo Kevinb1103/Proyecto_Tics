@@ -7,6 +7,11 @@ import time
 import websockets
 import subprocess
 import re
+import os
+import threading
+
+from db import database as db    # consultas a PostgreSQL
+import api_rest                  # API REST (CRUD) + página web en el puerto 8001
 
 clientes = set()          # navegadores conectados
 angulo_patron = 85.0      # se actualizará automáticamente al grabar el patrón
@@ -18,13 +23,15 @@ UDP_PORT = 5000
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
 #sock.bind(("0.0.0.0", UDP_PORT))
-sock.bind(("192.168.137.1", UDP_PORT))
+# IP del Hotspot de Windows. Para probar sin hotspot: set BEEP_UDP_IP=0.0.0.0
+UDP_BIND_IP = os.environ.get("BEEP_UDP_IP", "192.168.137.1")
+sock.bind((UDP_BIND_IP, UDP_PORT))
 sock.setblocking(False)
 
 serie_activa = False
 calibrando_hasta = 0.0
 
-# Variables de estado para la Opción A (Grabación de Patrón y Evaluación de Profundidad)
+# Variables de estado para la grabación del patrón y la evaluación de rango (depende del ejercicio)
 grabando_patron = False
 pico_patron_actual = 0.0
 patron_guardado_hasta = 0.0
@@ -35,6 +42,18 @@ en_movimiento = False
 pico_repeticion_actual = 0.0
 alerta_incompleta_hasta = 0.0
 ultimo_pico_fallido = 0.0
+
+# --- Persistencia en PostgreSQL (un resumen por repetición, RNF3) ---
+paciente_id_actual = None   # lo elige el kinesiólogo en la web
+ejercicio_id_actual = None
+patron_id_actual = None     # patrón activo cargado desde la BD
+sesion_id_actual = None     # se crea al presionar "Iniciar Serie"
+num_repeticion = 0
+rep_inicio = 0.0            # momento en que empezó la repetición (para el TUT)
+rep_tuvo_exceso = False
+rep_max_nodo2 = 0.0
+pico_nodo2_patron = 0.0
+tareas_bd = set()           # guardados en curso (evita que Python los borre antes de terminar)
 
 estado_nodos = {
     1: {
@@ -123,9 +142,11 @@ async def enviar_comando_udp(comando: str):
 
     mensaje = comando.encode("utf-8")
     for _ in range(5):
-        sock.sendto(mensaje, (UDP_BROADCAST_IP, UDP_PORT))
-        for ip_destino in destinos:
-            sock.sendto(mensaje, (ip_destino, UDP_PORT))
+        for ip_destino in [UDP_BROADCAST_IP, *destinos]:
+            try:
+                sock.sendto(mensaje, (ip_destino, UDP_PORT))
+            except OSError as e:   # ej. hotspot apagado: no botamos la conexión con la web
+                print(f"[UDP] No se pudo enviar '{comando}' a {ip_destino}: {e}")
         await asyncio.sleep(0.05)
 
     print(f"[UDP] Ráfaga '{comando}' enviada por Unicast a: {sorted(destinos)}")
@@ -141,14 +162,113 @@ def iniciar_calibracion_zeroing():
 
 def iniciar_grabacion_patron():
     """Prepara el servidor para capturar el ángulo máximo de 1 repetición correcta."""
-    global grabando_patron, pico_patron_actual
+    global grabando_patron, pico_patron_actual, pico_nodo2_patron
     grabando_patron = True
     pico_patron_actual = 0.0
+    pico_nodo2_patron = 0.0
     print("[PATRÓN] Orden recibida desde la web. Esperando repetición (>30° y regreso <15°)...")
+
+
+# =============================================================================
+# BASE DE DATOS: todo se ejecuta en un hilo aparte con asyncio.to_thread,
+# así una consulta lenta (o sin internet) nunca congela el bucle de 100 Hz.
+# =============================================================================
+
+async def en_hilo(funcion, *args):
+    """Ejecuta una función de la BD en otro hilo. Si falla, avisa y devuelve None."""
+    try:
+        return await asyncio.to_thread(funcion, *args)
+    except Exception as e:
+        print(f"[BD] Error en {funcion.__name__}: {e}")
+        return None
+
+
+def en_segundo_plano(corrutina):
+    """Lanza un guardado sin esperar a que termine (no bloquea la recepción UDP)."""
+    tarea = asyncio.create_task(corrutina)
+    tareas_bd.add(tarea)
+    tarea.add_done_callback(tareas_bd.discard)
+
+
+async def cargar_patron_desde_bd():
+    """Busca el patrón activo del paciente y ejercicio elegidos y lo deja como referencia."""
+    global angulo_patron, tolerancia_actual, patron_id_actual
+    patron_id_actual = None
+    if paciente_id_actual is None or ejercicio_id_actual is None:
+        return None
+    patron = await en_hilo(db.patron_activo, paciente_id_actual, ejercicio_id_actual)
+    if patron:
+        patron_id_actual = patron["id"]
+        angulo_patron = float(patron["angulo_principal_ref"])
+        tolerancia_actual = float(patron["umbral_tolerancia"])
+        print(f"[BD] Patrón #{patron_id_actual} cargado: {angulo_patron}° ± {tolerancia_actual}°")
+    else:
+        print("[BD] Este paciente aún no tiene patrón para este ejercicio. Grábelo antes de la serie.")
+    return patron
+
+
+async def guardar_patron_bd(angulo_ref, inclinacion_ref, tolerancia):
+    global patron_id_actual
+    if paciente_id_actual is None or ejercicio_id_actual is None:
+        print("[BD] Patrón no guardado: no hay paciente/ejercicio seleccionado en la web.")
+        return
+    patron = await en_hilo(db.guardar_patron, paciente_id_actual, ejercicio_id_actual,
+                           angulo_ref, inclinacion_ref, tolerancia)
+    if patron:
+        patron_id_actual = patron["id"]
+        print(f"[BD] Patrón #{patron_id_actual} guardado en PostgreSQL")
+        if sesion_id_actual is not None:
+            await en_hilo(db.asignar_patron_a_sesion, sesion_id_actual, patron_id_actual)
+
+
+tarea_tolerancia = None
+
+
+def programar_guardado_tolerancia():
+    """El slider manda muchos valores seguidos; guardamos solo el último (1 s después)."""
+    global tarea_tolerancia
+    if patron_id_actual is None:
+        return
+    if tarea_tolerancia is not None:
+        tarea_tolerancia.cancel()
+
+    async def guardar_despues():
+        await asyncio.sleep(1.0)
+        await en_hilo(db.actualizar_tolerancia_patron, patron_id_actual, tolerancia_actual)
+
+    tarea_tolerancia = asyncio.create_task(guardar_despues())
+
+
+def cerrar_repeticion(ahora, pico, incompleta):
+    """Se llama cuando el paciente vuelve a la posición inicial: arma el resumen y lo guarda."""
+    global num_repeticion
+    if sesion_id_actual is None:
+        return
+    num_repeticion += 1
+
+    motivos = []
+    if rep_tuvo_exceso:
+        motivos.append("Exceso de rango")
+    if incompleta:
+        motivos.append("Rango incompleto")
+
+    datos_rep = {
+        "sesion_id": sesion_id_actual,
+        "num_repeticion": num_repeticion,
+        "tiempo_bajo_tension": round(ahora - rep_inicio, 2),
+        "angulo_principal_max": round(pico, 1),
+        "inclinacion_postural_max": round(rep_max_nodo2, 1) if estado_nodos[2]["visto"] else None,
+        "tuvo_alerta": bool(motivos),
+        "motivo_alerta": " + ".join(motivos) or None,
+    }
+    print(f"[REP {num_repeticion}] TUT {datos_rep['tiempo_bajo_tension']} s | "
+          f"peak {datos_rep['angulo_principal_max']}° | alerta: {datos_rep['motivo_alerta'] or 'no'}")
+    en_segundo_plano(en_hilo(db.guardar_repeticion_con_respaldo, datos_rep))
 
 async def manejar_web(websocket):
     """Atiende la conexión WebSocket y recibe órdenes desde la web."""
-    global tolerancia_actual
+    global tolerancia_actual, paciente_id_actual, ejercicio_id_actual
+    global sesion_id_actual, num_repeticion
     clientes.add(websocket)
     print("Página web conectada")
     try:
@@ -156,15 +276,59 @@ async def manejar_web(websocket):
             try:
                 datos_msg = json.loads(mensaje)
                 accion = datos_msg.get("accion")
-                if accion in ("START", "STOP"):
-                    await enviar_comando_udp(accion)
+
+                if accion == "SELECCIONAR":
+                    # El kinesiólogo eligió paciente/ejercicio: cargamos su patrón desde la BD
+                    paciente_id_actual = datos_msg.get("paciente_id")
+                    ejercicio_id_actual = datos_msg.get("ejercicio_id")
+                    patron = await cargar_patron_desde_bd()
+                    await websocket.send(json.dumps({
+                        "tipo": "patron",
+                        "existe": patron is not None,
+                        "angulo_patron": angulo_patron,
+                        "tolerancia": tolerancia_actual
+                    }))
+
+                elif accion == "START":
+                    await enviar_comando_udp("START")   # primero despertamos los nodos
+                    if "paciente_id" in datos_msg:
+                        paciente_id_actual = datos_msg.get("paciente_id")
+                        ejercicio_id_actual = datos_msg.get("ejercicio_id")
+                        await cargar_patron_desde_bd()
+                    num_repeticion = 0
+                    sesion_id_actual = None
+                    if paciente_id_actual is not None:
+                        sesion_id_actual = await en_hilo(db.crear_sesion, paciente_id_actual, patron_id_actual)
+                    if sesion_id_actual:
+                        print(f"[BD] Sesión #{sesion_id_actual} creada para el paciente {paciente_id_actual}")
+                    else:
+                        print("[BD] La serie corre SIN guardar (no hay paciente o no hay conexión a la BD)")
+                    websockets.broadcast(clientes, json.dumps({
+                        "tipo": "sesion_iniciada",
+                        "sesion_id": sesion_id_actual,
+                        "guardando": sesion_id_actual is not None
+                    }))
+
+                elif accion == "STOP":
+                    await enviar_comando_udp("STOP")
+                    sesion_cerrada = sesion_id_actual
+                    sesion_id_actual = None
+                    if tareas_bd:   # esperamos que terminen de subir las últimas repeticiones
+                        await asyncio.wait(list(tareas_bd), timeout=5)
+                    websockets.broadcast(clientes, json.dumps({
+                        "tipo": "sesion_cerrada",
+                        "sesion_id": sesion_cerrada,
+                        "repeticiones": num_repeticion
+                    }))
+
                 elif accion == "CALIBRAR":
                     iniciar_calibracion_zeroing()
                 elif accion == "GRABAR_PATRON":
                     iniciar_grabacion_patron()
                 elif accion == "SET_TOLERANCIA":
                     tolerancia_actual = float(datos_msg.get("valor", 10.0))
-            except json.JSONDecodeError:
+                    programar_guardado_tolerancia()
+            except (json.JSONDecodeError, TypeError, ValueError):
                 pass
     finally:
         clientes.discard(websocket)
@@ -190,6 +354,7 @@ async def monitorear_nodos():
 async def recibir_udp():
     global grabando_patron, pico_patron_actual, angulo_patron, patron_guardado_hasta
     global en_movimiento, pico_repeticion_actual, alerta_incompleta_hasta, ultimo_pico_fallido
+    global rep_inicio, rep_tuvo_exceso, rep_max_nodo2, pico_nodo2_patron
 
     loop = asyncio.get_running_loop()
     print(f"Escuchando UDP en el puerto {UDP_PORT} (Broadcast habilitado)...")
@@ -248,12 +413,13 @@ async def recibir_udp():
         n1_activo = nodos_info["1"]["online"]
         n2_activo = nodos_info["2"]["online"]
 
-        # Separación independiente: Nodo 1 = Muslo (rodilla) | Nodo 2 = Lumbar (espalda)
-        ang_muslo = estado_nodos[1]["angulo_calibrado"] if n1_activo else 0.0
-        ang_espalda = estado_nodos[2]["angulo_calibrado"] if n2_activo else 0.0
-        angulo_final = ang_muslo if n1_activo else ang_espalda
+        # Qué segmento mide cada nodo lo define el ejercicio (tabla ejercicios).
+        # Nodo 1 = ángulo principal (se compara con el patrón) | Nodo 2 = segmento secundario
+        ang_nodo1 = estado_nodos[1]["angulo_calibrado"] if n1_activo else 0.0
+        ang_nodo2 = estado_nodos[2]["angulo_calibrado"] if n2_activo else 0.0
+        angulo_final = ang_nodo1 if n1_activo else ang_nodo2
 
-        # --- LÓGICA OPCIÓN A: GRABACIÓN DE PATRÓN Y EVALUACIÓN DE PROFUNDIDAD ---
+        # --- GRABACIÓN DE PATRÓN Y EVALUACIÓN DEL RANGO DE MOVIMIENTO ---
         estado_eval = "OK"
         mensaje_eval = "En posición inicial. Listo para ejecutar."
 
@@ -261,6 +427,7 @@ async def recibir_udp():
             estado_eval = "GRABANDO"
             if angulo_final > pico_patron_actual:
                 pico_patron_actual = angulo_final
+            pico_nodo2_patron = max(pico_nodo2_patron, ang_nodo2)
             mensaje_eval = f"Grabando patrón... Máximo actual: {pico_patron_actual:.1f}° (Vuelve a 0° para guardar)"
 
             if pico_patron_actual > 30.0 and angulo_final < 15.0:
@@ -270,6 +437,8 @@ async def recibir_udp():
                 estado_eval = "PATRON_GUARDADO"
                 mensaje_eval = f"¡Patrón guardado en {angulo_patron}°!"
                 print(f"[PATRÓN] ¡Guardado con éxito en {angulo_patron}°!")
+                incl_ref = round(pico_nodo2_patron, 1) if n2_activo else None
+                en_segundo_plano(guardar_patron_bd(angulo_patron, incl_ref, tolerancia_actual))
         elif ahora < patron_guardado_hasta:
             estado_eval = "PATRON_GUARDADO"
             mensaje_eval = f"¡Patrón guardado en {angulo_patron}°!"
@@ -278,33 +447,44 @@ async def recibir_udp():
             limite_max = angulo_patron + tolerancia_actual
 
             if angulo_final > 25.0:
-                en_movimiento = True
+                if not en_movimiento:
+                    # Empieza una repetición: arranca el cronómetro del Tiempo Bajo Tensión (RF6)
+                    en_movimiento = True
+                    rep_inicio = ahora
+                    rep_tuvo_exceso = False
+                    rep_max_nodo2 = 0.0
                 if angulo_final > pico_repeticion_actual:
                     pico_repeticion_actual = angulo_final
+                rep_max_nodo2 = max(rep_max_nodo2, ang_nodo2)
             elif en_movimiento and angulo_final < 15.0:
-                if pico_repeticion_actual < limite_min:
+                # Volvió a la posición inicial: termina la repetición
+                incompleta = pico_repeticion_actual < limite_min
+                if incompleta:
                     alerta_incompleta_hasta = ahora + 2.0
                     ultimo_pico_fallido = pico_repeticion_actual
+                cerrar_repeticion(ahora, pico_repeticion_actual, incompleta)
                 en_movimiento = False
                 pico_repeticion_actual = 0.0
 
             if angulo_final > limite_max:
                 estado_eval = "EXCESO"
+                if en_movimiento:
+                    rep_tuvo_exceso = True
                 mensaje_eval = f"¡Exceso de rango! {angulo_final:.1f}° supera el máximo de {limite_max:.1f}°."
             elif ahora < alerta_incompleta_hasta:
                 estado_eval = "INCOMPLETO"
                 mensaje_eval = f"¡Rango incompleto! Llegaste a {ultimo_pico_fallido:.1f}° (Meta mín: {limite_min:.1f}°)."
             elif angulo_final >= limite_min:
                 estado_eval = "META_OK"
-                mensaje_eval = f"¡Profundidad óptima alcanzada! ({angulo_final:.1f}° / Meta {angulo_patron:.1f}°)."
+                mensaje_eval = f"¡Rango objetivo alcanzado! ({angulo_final:.1f}° / Meta {angulo_patron:.1f}°)."
             elif en_movimiento:
                 estado_eval = "MOVIMIENTO"
-                mensaje_eval = f"Descendiendo... ({angulo_final:.1f}° / Meta {angulo_patron:.1f}°)."
+                mensaje_eval = f"En movimiento... ({angulo_final:.1f}° / Meta {angulo_patron:.1f}°)."
 
         payload = {
             "angulo_actual": round(angulo_final, 2),
-            "angulo_muslo": round(ang_muslo, 2),
-            "angulo_espalda": round(ang_espalda, 2),
+            "angulo_nodo1": round(ang_nodo1, 2),
+            "angulo_nodo2": round(ang_nodo2, 2),
             "angulo_patron": angulo_patron,
             "estado_eval": estado_eval,
             "mensaje_eval": mensaje_eval,
@@ -316,6 +496,9 @@ async def recibir_udp():
 
 
 async def main():
+    # La API REST corre en su propio hilo (daemon: se cierra junto con el servidor)
+    threading.Thread(target=api_rest.iniciar_api, daemon=True).start()
+
     async with websockets.serve(manejar_web, "127.0.0.1", 8000):
         print("WebSocket en ws://127.0.0.1:8000")
         await asyncio.gather(recibir_udp(), monitorear_nodos())
