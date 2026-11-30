@@ -1206,10 +1206,10 @@ function dibujarCuerpo(ctx, angTibiaDeg, angFemurDeg, color, esFantasma = false,
 function dibujarSentadilla(ctx, anguloActual, anguloNodo2, ref, hayError) {
     dibujarSuelo(ctx);
     // 1. Sombra del patrón ideal
-    dibujarCuerpo(ctx, ref * 0.32, ref * 0.85, "rgba(148, 163, 184, 0.35)", true, null);
+    dibujarCuerpo(ctx, Math.min(ref * 0.32, 35), ref, "rgba(148, 163, 184, 0.35)", true, null);
     // 2. Paciente en vivo (piernas con Nodo 1, tronco con Nodo 2)
     const color = hayError ? "#ef4444" : "#10b981";
-    dibujarCuerpo(ctx, anguloActual * 0.32, anguloActual * 0.85, color, false, anguloNodo2);
+    dibujarCuerpo(ctx, Math.min(anguloActual * 0.32, 35), anguloActual, color, false, anguloNodo2);
 }
 
 /* ---- Curl de bíceps: Nodo 1 = flexión de codo, Nodo 2 = inclinación de tronco ---- */
