@@ -80,12 +80,12 @@ estado_nodos = {
 
 
 def calcular_inclinacion_3d(ax: int, ay: int, az: int) -> float:
-    """Calcula el ángulo absoluto respecto a la gravedad usando los 3 ejes (0° a 180°)."""
-    magnitud = math.sqrt(ax * ax + ay * ay + az * az)
-    if magnitud == 0:
-        return 0.0
-    cos_theta = max(-1.0, min(1.0, az / magnitud))
-    return math.degrees(math.acos(cos_theta))
+    """Calcula el ángulo continuo con signo (-180° a +180°) sin rebote al pasar los 90°."""
+    # Combinamos el plano horizontal (ay, az) frente al eje vertical del sensor (ax)
+    plano_horiz = math.sqrt(ay * ay + az * az)
+    # Si az se vuelve negativo (sobrepasó los 90° de flexión), conservamos el signo
+    signo_z = -1.0 if az < 0 else 1.0
+    return math.degrees(math.atan2(ax, signo_z * plano_horiz))
 
 
 def armar_estado_nodos(ahora: float):
@@ -386,9 +386,8 @@ async def recibir_udp():
             dt = (t - info["ultimo_t_ms"]) / 1000.0
             if dt <= 0 or dt > 0.5:
                 dt = 0.01
-            vel_gyro = math.sqrt(gx * gx + gy * gy) / 131.0
-            signo = 1.0 if ang_acel >= info["angulo_filtrado"] else -1.0
-            prediccion = info["angulo_filtrado"] + signo * vel_gyro * dt
+            vel_gyro = -gy / 131.0
+            prediccion = info["angulo_filtrado"] + vel_gyro * dt
             info["angulo_filtrado"] = alpha * prediccion + (1.0 - alpha) * ang_acel
 
         info["ultimo_t_ms"] = t
@@ -403,7 +402,7 @@ async def recibir_udp():
             info["muestras_cal"] = []
             print(f"[CALIBRACIÓN] Nodo {nodo} calibrado! Offset fijado en {info['offset']:.1f}°")
 
-        info["angulo_calibrado"] = abs(info["angulo_filtrado"] - info["offset"])
+        info["angulo_calibrado"] = info["angulo_filtrado"] - info["offset"]
 
         contador += 1
         if contador % ENVIAR_CADA != 0:
