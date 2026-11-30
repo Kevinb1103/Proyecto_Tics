@@ -98,6 +98,10 @@ def atender(metodo, partes, query, cuerpo):
     if partes == ["ejercicios"] and metodo == "GET":
         return 200, db.listar_ejercicios()
 
+    if partes == ["ranking"] and metodo == "GET":
+        limite = entero(query.get("limite", [20])[0])
+        return 200, db.obtener_ranking_repeticiones(limite)
+
     # ---------------- Pacientes ----------------
     if partes and partes[0] == "pacientes":
         if len(partes) == 1:

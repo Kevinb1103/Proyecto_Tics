@@ -43,6 +43,13 @@ pico_repeticion_actual = 0.0
 alerta_incompleta_hasta = 0.0
 ultimo_pico_fallido = 0.0
 
+# Umbrales de detección de ciclo (histéresis para evitar contar temblores)
+UMBRAL_BAJADA = 30.0        # Supera este ángulo -> comienza la repetición
+UMBRAL_SUBIDA = 15.0        # Regresa bajo este ángulo -> cierra y suma +1 repetición
+
+# Acumulador en RAM durante la serie (se vuelca a PostgreSQL al pulsar STOP)
+repeticiones_serie = []
+
 # --- Persistencia en PostgreSQL (un resumen por repetición, RNF3) ---
 paciente_id_actual = None   # lo elige el kinesiólogo en la web
 ejercicio_id_actual = None
@@ -239,11 +246,9 @@ def programar_guardado_tolerancia():
     tarea_tolerancia = asyncio.create_task(guardar_despues())
 
 
-def cerrar_repeticion(ahora, pico, incompleta):
-    """Se llama cuando el paciente vuelve a la posición inicial: arma el resumen y lo guarda."""
+def registrar_repeticion_en_memoria(ahora, pico, incompleta):
+    """Se llama al volver bajo UMBRAL_SUBIDA: suma +1 rep y la acumula en RAM hasta STOP."""
     global num_repeticion
-    if sesion_id_actual is None:
-        return
     num_repeticion += 1
 
     motivos = []
@@ -253,7 +258,6 @@ def cerrar_repeticion(ahora, pico, incompleta):
         motivos.append("Rango incompleto")
 
     datos_rep = {
-        "sesion_id": sesion_id_actual,
         "num_repeticion": num_repeticion,
         "tiempo_bajo_tension": round(ahora - rep_inicio, 2),
         "angulo_principal_max": round(pico, 1),
@@ -261,14 +265,14 @@ def cerrar_repeticion(ahora, pico, incompleta):
         "tuvo_alerta": bool(motivos),
         "motivo_alerta": " + ".join(motivos) or None,
     }
+    repeticiones_serie.append(datos_rep)
     print(f"[REP {num_repeticion}] TUT {datos_rep['tiempo_bajo_tension']} s | "
           f"peak {datos_rep['angulo_principal_max']}° | alerta: {datos_rep['motivo_alerta'] or 'no'}")
-    en_segundo_plano(en_hilo(db.guardar_repeticion_con_respaldo, datos_rep))
 
 async def manejar_web(websocket):
     """Atiende la conexión WebSocket y recibe órdenes desde la web."""
     global tolerancia_actual, paciente_id_actual, ejercicio_id_actual
-    global sesion_id_actual, num_repeticion
+    global sesion_id_actual, num_repeticion, alerta_incompleta_hasta
     clientes.add(websocket)
     print("Página web conectada")
     try:
@@ -290,12 +294,14 @@ async def manejar_web(websocket):
                     }))
 
                 elif accion == "START":
-                    await enviar_comando_udp("START")   # primero despertamos los nodos
+                    num_repeticion = 0
+                    repeticiones_serie.clear()
+                    alerta_incompleta_hasta = 0.0
+                    await enviar_comando_udp("START")   # despierta nodos y resetea en_movimiento
                     if "paciente_id" in datos_msg:
                         paciente_id_actual = datos_msg.get("paciente_id")
                         ejercicio_id_actual = datos_msg.get("ejercicio_id")
                         await cargar_patron_desde_bd()
-                    num_repeticion = 0
                     sesion_id_actual = None
                     if paciente_id_actual is not None:
                         sesion_id_actual = await en_hilo(db.crear_sesion, paciente_id_actual, patron_id_actual)
@@ -306,19 +312,41 @@ async def manejar_web(websocket):
                     websockets.broadcast(clientes, json.dumps({
                         "tipo": "sesion_iniciada",
                         "sesion_id": sesion_id_actual,
-                        "guardando": sesion_id_actual is not None
+                        "guardando": sesion_id_actual is not None,
+                        "repeticiones": 0
                     }))
 
                 elif accion == "STOP":
                     await enviar_comando_udp("STOP")
                     sesion_cerrada = sesion_id_actual
                     sesion_id_actual = None
-                    if tareas_bd:   # esperamos que terminen de subir las últimas repeticiones
+                    total_reps = num_repeticion
+                    reps_a_guardar = list(repeticiones_serie)
+                    repeticiones_serie.clear()
+
+                    # Respaldo: si hubo paciente pero falló crear sesión al inicio, reintenta al cerrar
+                    if sesion_cerrada is None and paciente_id_actual is not None and reps_a_guardar:
+                        sesion_cerrada = await en_hilo(db.crear_sesion, paciente_id_actual, patron_id_actual)
+
+                    guardadas = False
+                    if sesion_cerrada is not None and reps_a_guardar:
+                        for rep in reps_a_guardar:
+                            rep["sesion_id"] = sesion_cerrada
+                        pendientes = await en_hilo(db.guardar_repeticiones_lote_con_respaldo, reps_a_guardar)
+                        guardadas = (pendientes == 0)
+                        print(f"[BD] Sesión #{sesion_cerrada} cerrada: {len(reps_a_guardar)} rep(s) guardadas "
+                              f"(pendientes en cola: {pendientes})")
+                    elif sesion_cerrada is not None:
+                        print(f"[BD] Sesión #{sesion_cerrada} cerrada con 0 repeticiones.")
+
+                    if tareas_bd:
                         await asyncio.wait(list(tareas_bd), timeout=5)
+
                     websockets.broadcast(clientes, json.dumps({
                         "tipo": "sesion_cerrada",
                         "sesion_id": sesion_cerrada,
-                        "repeticiones": num_repeticion
+                        "repeticiones": total_reps,
+                        "guardadas": guardadas
                     }))
 
                 elif accion == "CALIBRAR":
@@ -443,28 +471,28 @@ async def recibir_udp():
             estado_eval = "PATRON_GUARDADO"
             mensaje_eval = f"¡Patrón guardado en {angulo_patron}°!"
         else:
-            limite_min = max(15.0, angulo_patron - tolerancia_actual)
+            limite_min = max(UMBRAL_SUBIDA, angulo_patron - tolerancia_actual)
             limite_max = angulo_patron + tolerancia_actual
 
-            if angulo_final > 25.0:
-                if not en_movimiento:
-                    # Empieza una repetición: arranca el cronómetro del Tiempo Bajo Tensión (RF6)
-                    en_movimiento = True
-                    rep_inicio = ahora
-                    rep_tuvo_exceso = False
-                    rep_max_nodo2 = 0.0
-                if angulo_final > pico_repeticion_actual:
-                    pico_repeticion_actual = angulo_final
-                rep_max_nodo2 = max(rep_max_nodo2, ang_nodo2)
-            elif en_movimiento and angulo_final < 15.0:
-                # Volvió a la posición inicial: termina la repetición
-                incompleta = pico_repeticion_actual < limite_min
-                if incompleta:
-                    alerta_incompleta_hasta = ahora + 2.0
-                    ultimo_pico_fallido = pico_repeticion_actual
-                cerrar_repeticion(ahora, pico_repeticion_actual, incompleta)
-                en_movimiento = False
-                pico_repeticion_actual = 0.0
+            # Solo contamos ciclos mientras la serie esté activa (START -> STOP)
+            if serie_activa:
+                if angulo_final > UMBRAL_BAJADA:
+                    if not en_movimiento:
+                        en_movimiento = True
+                        rep_inicio = ahora
+                        rep_tuvo_exceso = False
+                        rep_max_nodo2 = 0.0
+                    if angulo_final > pico_repeticion_actual:
+                        pico_repeticion_actual = angulo_final
+                    rep_max_nodo2 = max(rep_max_nodo2, ang_nodo2)
+                elif en_movimiento and angulo_final < UMBRAL_SUBIDA:
+                    incompleta = pico_repeticion_actual < limite_min
+                    if incompleta:
+                        alerta_incompleta_hasta = ahora + 2.0
+                        ultimo_pico_fallido = pico_repeticion_actual
+                    registrar_repeticion_en_memoria(ahora, pico_repeticion_actual, incompleta)
+                    en_movimiento = False
+                    pico_repeticion_actual = 0.0
 
             if angulo_final > limite_max:
                 estado_eval = "EXCESO"
@@ -486,6 +514,8 @@ async def recibir_udp():
             "angulo_nodo1": round(ang_nodo1, 2),
             "angulo_nodo2": round(ang_nodo2, 2),
             "angulo_patron": angulo_patron,
+            "repeticiones": num_repeticion,
+            "serie_activa": serie_activa,
             "estado_eval": estado_eval,
             "mensaje_eval": mensaje_eval,
             "nodos": nodos_info,
