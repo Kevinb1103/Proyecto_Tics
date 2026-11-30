@@ -12,6 +12,13 @@ import threading
 
 from db import database as db    # consultas a PostgreSQL
 import api_rest                  # API REST (CRUD) + página web en el puerto 8001
+import madgwick as mg            # filtro de Madgwick con cuaterniones
+
+# Filtro de orientación: "madgwick" (por defecto) o "complementario" (el anterior).
+# Para volver al anterior sin tocar código:  set BEEP_FILTRO=complementario  (Windows)
+FILTRO = os.environ.get("BEEP_FILTRO", "madgwick").strip().lower()
+MADGWICK_BETA = float(os.environ.get("BEEP_BETA", "0.1"))
+VERTICAL = (0.0, 0.0, 1.0)   # referencia antes de calibrar: inclinación respecto de la vertical
 
 clientes = set()          # navegadores conectados
 angulo_patron = 85.0      # se actualizará automáticamente al grabar el patrón
@@ -77,6 +84,15 @@ estado_nodos = {
         "visto": False
     }
 }
+
+
+# Datos extra que necesita Madgwick en cada nodo
+for _info in estado_nodos.values():
+    _info["filtro"] = mg.FiltroMadgwick(beta=MADGWICK_BETA)
+    _info["bias_gyro"] = (0.0, 0.0, 0.0)  # error propio del giroscopio, medido al calibrar
+    _info["gyro_cal"] = []                # muestras del giroscopio durante la calibración
+    _info["g_ref"] = VERTICAL             # dirección de la gravedad en la postura calibrada
+    _info["q_ref"] = None                 # orientación en la postura calibrada
 
 
 def calcular_inclinacion_3d(ax: int, ay: int, az: int) -> float:
@@ -157,6 +173,7 @@ def iniciar_calibracion_zeroing():
     calibrando_hasta = time.time() + 2.0
     for nid in (1, 2):
         estado_nodos[nid]["muestras_cal"] = []
+        estado_nodos[nid]["gyro_cal"] = []
     print("[CALIBRACIÓN] Iniciando Zeroing de 2 segundos. Mantenga postura inicial...")
 
 
@@ -361,6 +378,7 @@ async def recibir_udp():
 
     contador = 0
     alpha = 0.96
+    print(f"[FILTRO] Usando filtro {'de Madgwick (beta=' + str(MADGWICK_BETA) + ')' if FILTRO == 'madgwick' else 'complementario'}")
 
     while True:
         data, addr = await loop.sock_recvfrom(sock, 1024)
@@ -378,32 +396,61 @@ async def recibir_udp():
             info["ip"] = addr[0]
             print(f"[Red UDP] Nodo {nodo} detectado en {addr[0]}:{addr[1]}")
 
-        ang_acel = calcular_inclinacion_3d(ax, ay, az)
-
         if info["ultimo_t_ms"] is None:
-            info["angulo_filtrado"] = ang_acel
+            dt = 0.01
         else:
             dt = (t - info["ultimo_t_ms"]) / 1000.0
             if dt <= 0 or dt > 0.5:
                 dt = 0.01
-            vel_gyro = math.sqrt(gx * gx + gy * gy) / 131.0
-            signo = 1.0 if ang_acel >= info["angulo_filtrado"] else -1.0
-            prediccion = info["angulo_filtrado"] + signo * vel_gyro * dt
-            info["angulo_filtrado"] = alpha * prediccion + (1.0 - alpha) * ang_acel
+
+        if FILTRO == "madgwick":
+            # Giroscopio: se resta el error medido al calibrar y se pasa a rad/s
+            bx, by, bz = info["bias_gyro"]
+            k = math.radians(1.0 / mg.GYRO_LSB_POR_GRADO)
+            q = info["filtro"].actualizar((gx - bx) * k, (gy - by) * k, (gz - bz) * k, ax, ay, az, dt)
+        else:
+            ang_acel = calcular_inclinacion_3d(ax, ay, az)
+            if info["ultimo_t_ms"] is None:
+                info["angulo_filtrado"] = ang_acel
+            else:
+                vel_gyro = math.sqrt(gx * gx + gy * gy) / 131.0
+                signo = 1.0 if ang_acel >= info["angulo_filtrado"] else -1.0
+                prediccion = info["angulo_filtrado"] + signo * vel_gyro * dt
+                info["angulo_filtrado"] = alpha * prediccion + (1.0 - alpha) * ang_acel
 
         info["ultimo_t_ms"] = t
         info["ultimo_rx"] = ahora
         info["visto"] = True
 
-        # Calibración Zeroing (2 segundos)
+        # Calibración Zeroing (2 segundos): la postura actual pasa a ser 0°
         if ahora < calibrando_hasta:
             info["muestras_cal"].append(info["angulo_filtrado"])
-        elif len(info["muestras_cal"]) > 0:
-            info["offset"] = sum(info["muestras_cal"]) / len(info["muestras_cal"])
+            info["gyro_cal"].append((gx, gy, gz, ax, ay, az))
+        elif info["muestras_cal"] or info["gyro_cal"]:
+            if FILTRO == "madgwick":
+                bias, quieto = mg.estimar_bias_giroscopio(info["gyro_cal"])
+                if quieto:
+                    info["bias_gyro"] = bias
+                    print(f"[CALIBRACIÓN] Nodo {nodo} calibrado (Madgwick). Bias giroscopio: "
+                          f"{tuple(round(v, 1) for v in bias)}")
+                else:
+                    # Si el paciente se movió, ese movimiento NO se toma como error del giroscopio
+                    print(f"[CALIBRACIÓN] Nodo {nodo}: hubo movimiento durante la calibración. "
+                          f"Se mantiene el bias anterior; repita la calibración con el paciente quieto.")
+                info["q_ref"] = info["filtro"].q
+                info["g_ref"] = mg.gravedad_en_sensor(info["filtro"].q)
+            else:
+                info["offset"] = sum(info["muestras_cal"]) / len(info["muestras_cal"])
+                print(f"[CALIBRACIÓN] Nodo {nodo} calibrado! Offset fijado en {info['offset']:.1f}°")
             info["muestras_cal"] = []
-            print(f"[CALIBRACIÓN] Nodo {nodo} calibrado! Offset fijado en {info['offset']:.1f}°")
+            info["gyro_cal"] = []
 
-        info["angulo_calibrado"] = abs(info["angulo_filtrado"] - info["offset"])
+        if FILTRO == "madgwick":
+            # Ángulo del segmento = cuánto se inclinó respecto de la postura calibrada.
+            # Se compara la dirección de la gravedad, así el Yaw (que no se puede corregir) no influye.
+            info["angulo_calibrado"] = mg.angulo_entre(info["g_ref"], mg.gravedad_en_sensor(q))
+        else:
+            info["angulo_calibrado"] = abs(info["angulo_filtrado"] - info["offset"])
 
         contador += 1
         if contador % ENVIAR_CADA != 0:
@@ -418,6 +465,19 @@ async def recibir_udp():
         ang_nodo1 = estado_nodos[1]["angulo_calibrado"] if n1_activo else 0.0
         ang_nodo2 = estado_nodos[2]["angulo_calibrado"] if n2_activo else 0.0
         angulo_final = ang_nodo1 if n1_activo else ang_nodo2
+
+        # Ángulo entre los dos nodos con cuaterniones: q_rel = q1* ⊗ q2 (rotación del Nodo 2 vista
+        # desde el Nodo 1), comparado con el de la postura calibrada. Solo con Madgwick y 2 nodos.
+        angulo_articular = None
+        if FILTRO == "madgwick" and n1_activo and n2_activo:
+            q1, q2 = estado_nodos[1]["filtro"].q, estado_nodos[2]["filtro"].q
+            rel_ahora = mg.multiplicar(mg.conjugado(q1), q2)
+            r1, r2 = estado_nodos[1]["q_ref"], estado_nodos[2]["q_ref"]
+            if r1 is not None and r2 is not None:
+                rel_ref = mg.multiplicar(mg.conjugado(r1), r2)
+                angulo_articular = mg.angulo_de_rotacion(mg.multiplicar(mg.conjugado(rel_ref), rel_ahora))
+            else:
+                angulo_articular = mg.angulo_de_rotacion(rel_ahora)
 
         # --- GRABACIÓN DE PATRÓN Y EVALUACIÓN DEL RANGO DE MOVIMIENTO ---
         estado_eval = "OK"
@@ -485,6 +545,8 @@ async def recibir_udp():
             "angulo_actual": round(angulo_final, 2),
             "angulo_nodo1": round(ang_nodo1, 2),
             "angulo_nodo2": round(ang_nodo2, 2),
+            "angulo_articular": round(angulo_articular, 1) if angulo_articular is not None else None,
+            "filtro": FILTRO,
             "angulo_patron": angulo_patron,
             "estado_eval": estado_eval,
             "mensaje_eval": mensaje_eval,

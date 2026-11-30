@@ -21,6 +21,21 @@ Lo único que hay que copiar a mano en cada computador es `db/config_local.py` (
 No está en GitHub a propósito, para no publicar la contraseña: se pasa por interno.
 Para crearlo: copiar `db/config_local.example.py` como `db/config_local.py` y pegar la URL.
 
+## Filtro de orientación (Madgwick)
+
+Por defecto cada nodo usa el **filtro de Madgwick** (`madgwick.py`): mantiene la orientación como
+cuaternión, fusionando giroscopio y acelerómetro. Con eso se calcula:
+
+- **Ángulo de cada nodo:** cuánto se inclinó respecto de la postura calibrada (dirección de la gravedad,
+  así el Yaw, que no se puede corregir sin magnetómetro, no influye).
+- **Ángulo entre los dos nodos:** `q_rel = q1* ⊗ q2`, comparado con el de la postura calibrada.
+- **Calibración:** en los 2 s de reposo también se mide el error propio del giroscopio (bias) y se resta.
+  Si el paciente se movió, ese bias no se acepta y la consola pide repetir la calibración.
+
+**Volver al filtro complementario anterior** (si algo se ve raro en la demo):
+- Windows: doble clic en `iniciar_complementario.bat`
+- Linux: `BEEP_FILTRO=complementario bash iniciar.sh`
+
 ## Verificar la base de datos
 
 ```bash

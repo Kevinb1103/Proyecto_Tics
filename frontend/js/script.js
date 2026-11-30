@@ -78,6 +78,14 @@ function conectarWebSocketServidor() {
             }
             if (typeof payload.angulo_actual === "number" && typeof payload.angulo_patron === "number") {
                 const anguloNodo2 = (typeof payload.angulo_nodo2 === "number") ? payload.angulo_nodo2 : null;
+                const articular = document.getElementById("infoArticularLive");
+                if (articular) {
+                    articular.innerText = (typeof payload.angulo_articular === "number")
+                        ? `Ángulo entre nodos (cuaterniones, Madgwick): ${payload.angulo_articular.toFixed(1)}°`
+                        : (payload.filtro === "complementario"
+                            ? "Ángulo entre nodos: requiere filtro de Madgwick"
+                            : "Ángulo entre nodos (cuaterniones): requiere los 2 nodos conectados");
+                }
                 actualizarTelemetriaEnVivo(
                     payload.angulo_actual,
                     payload.angulo_patron,
