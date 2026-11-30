@@ -402,7 +402,8 @@ async def recibir_udp():
             info["muestras_cal"] = []
             print(f"[CALIBRACIÓN] Nodo {nodo} calibrado! Offset fijado en {info['offset']:.1f}°")
 
-        info["angulo_calibrado"] = info["angulo_filtrado"] - info["offset"]
+        signo_nodo = -1.0 if nodo == 1 else 1.0
+        info["angulo_calibrado"] = signo_nodo * (info["angulo_filtrado"] - info["offset"])
 
         contador += 1
         if contador % ENVIAR_CADA != 0:
