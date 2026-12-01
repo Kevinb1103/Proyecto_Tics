@@ -69,6 +69,10 @@ function conectarWebSocketServidor() {
 
         websocketCliente.onmessage = (event) => {
             const payload = JSON.parse(event.data);
+            if (payload.tipo === "calibracion") {
+                mostrarResultadoCalibracion(payload.nodos);
+                return;
+            }
             if (payload.tipo === "patron" || payload.tipo === "sesion_iniciada" || payload.tipo === "sesion_cerrada") {
                 manejarMensajeSesion(payload);
                 return;
@@ -449,6 +453,8 @@ function restaurarNodo() {
     document.getElementById("reconexionNotice").classList.add("hidden");
 }
 
+let temporizadorCalibracion = null;
+
 async function ejecutarZeroing() {
     if (websocketCliente && websocketCliente.readyState === WebSocket.OPEN) {
         if (!serieRealActiva) {
@@ -456,20 +462,58 @@ async function ejecutarZeroing() {
             return;
         }
         websocketCliente.send(JSON.stringify({ accion: "CALIBRAR" }));
-        
+
         const btn = document.querySelector("button[onclick='ejecutarZeroing()']");
-        const textoOriginal = btn.innerText;
+        btn.dataset.textoOriginal = btn.dataset.textoOriginal || btn.innerText;
         btn.innerText = "Calibrando (Mantente quieto 2s)...";
         btn.disabled = true;
 
-        setTimeout(() => {
-            btn.innerText = textoOriginal;
-            btn.disabled = false;
-            alert("¡Calibración Zeroing completada! Tu postura actual ahora es 0.0°.");
-        }, 2000);
+        // El resultado real lo manda el servidor (mensaje "calibracion"). Si no llega, se avisa.
+        clearTimeout(temporizadorCalibracion);
+        temporizadorCalibracion = setTimeout(() => {
+            restaurarBotonCalibrar();
+            alert("No llegó respuesta del servidor sobre la calibración. Revise la conexión e intente de nuevo.");
+        }, 6000);
     } else {
         alert("Calibración local completada (Zeroing 2s): Offsets estáticos ajustados.");
     }
+}
+
+function restaurarBotonCalibrar() {
+    const btn = document.querySelector("button[onclick='ejecutarZeroing()']");
+    if (btn.dataset.textoOriginal) btn.innerText = btn.dataset.textoOriginal;
+    btn.disabled = false;
+}
+
+/** Muestra el resultado real de la calibración de cada nodo, informado por el servidor. */
+function mostrarResultadoCalibracion(nodos) {
+    clearTimeout(temporizadorCalibracion);
+    restaurarBotonCalibrar();
+
+    const etiquetas = etiquetasNodos(ejercicioSeleccionado());
+    const textos = {
+        ok: "✓ calibrado",
+        movimiento: "✗ hubo movimiento: repita con el paciente quieto",
+        sin_datos: "✗ sin datos: el nodo no está transmitiendo"
+    };
+    const lineas = [
+        `• Nodo 1 (${etiquetas.nodo1}): ${textos[nodos["1"]] || nodos["1"]}`,
+        `• Nodo 2 (${etiquetas.nodo2}): ${textos[nodos["2"]] || nodos["2"]}`
+    ];
+    const conDatos = Object.values(nodos).filter((r) => r !== "sin_datos");
+    const todoOk = conDatos.length > 0 && conDatos.every((r) => r === "ok");
+
+    let titulo;
+    if (todoOk && conDatos.length === 2) {
+        titulo = "¡Calibración completada! La postura actual ahora es 0°.";
+    } else if (todoOk) {
+        titulo = "Calibración completada solo en el nodo conectado.";
+    } else if (conDatos.length === 0) {
+        titulo = "No se pudo calibrar: ningún nodo está enviando datos.";
+    } else {
+        titulo = "Calibración con problemas: repítala.";
+    }
+    alert(`${titulo}\n\n${lineas.join("\n")}`);
 }
 
 async function grabarPatron() {
@@ -586,7 +630,6 @@ function abrirModalEjercicio(ejercicioId = null) {
     if (ejercicioId) {
         const e = ejerciciosBD.find((x) => x.id === ejercicioId);
         document.getElementById("ejNombre").value = e.nombre;
-        document.getElementById("ejNodos").value = e.nodos_requeridos ?? 2;
         document.getElementById("ejEtiqueta1").value = e.etiqueta_angulo_1 ?? "";
         document.getElementById("ejEtiqueta3").value = e.etiqueta_angulo_3 ?? e.etiqueta_angulo_2 ?? "";
         document.getElementById("ejDescripcion").value = e.descripcion ?? "";
@@ -604,7 +647,6 @@ async function guardarEjercicio(event) {
     const anterior = id ? ejerciciosBD.find((x) => String(x.id) === id) : null;
     const datos = {
         nombre: document.getElementById("ejNombre").value,
-        nodos_requeridos: document.getElementById("ejNodos").value,
         etiqueta_angulo_1: document.getElementById("ejEtiqueta1").value,
         // Nodo 2 se guarda en etiqueta_angulo_3 (inclinación postural); la 2 (desviación) se conserva
         etiqueta_angulo_2: anterior ? anterior.etiqueta_angulo_2 : null,

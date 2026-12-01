@@ -195,7 +195,18 @@ def iniciar_calibracion_zeroing():
     for nid in (1, 2):
         estado_nodos[nid]["muestras_cal"] = []
         estado_nodos[nid]["gyro_cal"] = []
+        estado_nodos[nid]["resultado_cal"] = None
     print("[CALIBRACIÓN] Iniciando Zeroing de 2 segundos. Mantenga postura inicial...")
+    asyncio.create_task(reportar_calibracion())
+
+
+async def reportar_calibracion():
+    """Al terminar la ventana de 2 s, le avisa a la web el resultado real de cada nodo:
+    'ok', 'movimiento' (el paciente se movió) o 'sin_datos' (el nodo no estaba transmitiendo)."""
+    await asyncio.sleep(2.5)   # 2 s de ventana + margen para que llegue un paquete posterior
+    resultado = {str(nid): (estado_nodos[nid].get("resultado_cal") or "sin_datos") for nid in (1, 2)}
+    print(f"[CALIBRACIÓN] Resultado enviado a la web: {resultado}")
+    websockets.broadcast(clientes, json.dumps({"tipo": "calibracion", "nodos": resultado}))
 
 
 def iniciar_grabacion_patron():
@@ -489,8 +500,10 @@ async def recibir_udp():
             info["muestras_cal"].append(info["angulo_filtrado"])
             info["gyro_cal"].append((gx, gy, gz, ax, ay, az))
         elif info["muestras_cal"] or info["gyro_cal"]:
+            # Mismo criterio de "quieto" para ambos filtros, así la web puede avisar si hubo movimiento
+            bias, quieto = mg.estimar_bias_giroscopio(info["gyro_cal"])
+            info["resultado_cal"] = "ok" if quieto else "movimiento"
             if FILTRO == "madgwick":
-                bias, quieto = mg.estimar_bias_giroscopio(info["gyro_cal"])
                 if quieto:
                     info["bias_gyro"] = bias
                     print(f"[CALIBRACIÓN] Nodo {nodo} calibrado (Madgwick). Bias giroscopio: "
