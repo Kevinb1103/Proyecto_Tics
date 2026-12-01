@@ -4,6 +4,11 @@ Manda paquetes con el mismo formato que el ESP32, a 100 Hz, al servidor local.
 
 Uso (con el servidor corriendo):  python simulacion_de_paquetes.py
 Si el servidor escucha en el hotspot, iniciarlo antes con BEEP_UDP_IP=127.0.0.1.
+
+Convención de signos igual al hardware real (ver servidor.py, signo_nodo):
+  Nodo 1: al flexionar, ax es negativo  -> ax = -sen(ángulo), gy = +velocidad
+  Nodo 2: al flexionar, ax es positivo  -> ax = +sen(ángulo), gy = -velocidad
+El giroscopio va con signo y coherente con el acelerómetro (lo necesitan ambos filtros).
 """
 import socket
 import struct
@@ -18,20 +23,19 @@ ACC_LSB = 16384                 # MPU6050 en ±2 g
 
 
 def paquete(nodo, tiempo_ms, angulo, velocidad):
-    """Sensor que gira 'angulo' grados alrededor de su eje Y a 'velocidad' °/s.
-    El giroscopio va con signo, coherente con el acelerómetro (lo necesita Madgwick)."""
+    signo = -1.0 if nodo == 1 else 1.0
     rad = math.radians(angulo)
-    ax = int(ACC_LSB * math.sin(rad))
+    ax = int(signo * ACC_LSB * math.sin(rad))
     az = int(ACC_LSB * math.cos(rad))
-    gy = int(max(-32768, min(32767, -velocidad * GYRO_LSB)))
+    gy = int(max(-32768, min(32767, -signo * velocidad * GYRO_LSB)))
     return struct.pack('<BIhhhhhh', nodo, tiempo_ms, ax, 0, az, 0, gy, 0)
 
 
 inicio = time.time()
 while True:
     t = time.time() - inicio                    # segundos desde que partió
-    angulo = 40 - 40 * math.cos(t)              # sube y baja entre 0° y 80°
-    velocidad = 40 * math.sin(t)                # derivada del ángulo, en °/s
+    angulo = 45 + 35 * math.sin(t)              # sube y baja entre 10° y 80°
+    velocidad = 35 * math.cos(t)                # derivada del ángulo, en °/s
     tiempo_ms = int(t * 1000)
 
     sock.sendto(paquete(1, tiempo_ms, angulo, velocidad), destino)              # Nodo 1: ángulo principal

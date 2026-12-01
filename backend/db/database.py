@@ -323,3 +323,100 @@ def guardar_repeticion_con_respaldo(datos_rep):
                 print(f"[BD] Repetición descartada por error de datos: {e}")
             _pendientes.pop(0)
         return len(_pendientes)
+
+def guardar_repeticiones_lote(lista_reps):
+    """Inserta todas las repeticiones de una serie en una sola transacción."""
+    if not lista_reps:
+        return 0
+    filas = [
+        (
+            r["sesion_id"],
+            r["num_repeticion"],
+            r["tiempo_bajo_tension"],
+            r["angulo_principal_max"],
+            r.get("desviacion_articular_max"),
+            r.get("inclinacion_postural_max"),
+            r.get("tuvo_alerta", False),
+            r.get("motivo_alerta"),
+        )
+        for r in lista_reps
+    ]
+    con = conectar()
+    try:
+        with con.cursor() as cur:
+            psycopg2.extras.execute_values(
+                cur,
+                """
+                INSERT INTO repeticiones (
+                    sesion_id, num_repeticion, tiempo_bajo_tension,
+                    angulo_principal_max, desviacion_articular_max,
+                    inclinacion_postural_max, tuvo_alerta, motivo_alerta
+                ) VALUES %s
+                """,
+                filas,
+            )
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+    return len(filas)
+
+
+def guardar_repeticiones_lote_con_respaldo(lista_reps):
+    """Encola las repeticiones de la serie y las sube juntas en STOP.
+    Devuelve cuántas quedaron pendientes si se cortó internet."""
+    with _lock_pendientes:
+        _pendientes.extend(lista_reps)
+        if not _pendientes:
+            return 0
+        try:
+            guardar_repeticiones_lote(_pendientes)
+            _pendientes.clear()
+        except (ErrorBaseDatos, psycopg2.OperationalError) as e:
+            print(f"[BD] Sin conexión, {len(_pendientes)} repetición(es) en espera: {e}")
+        except psycopg2.Error as e:
+            print(f"[BD] Error de datos en lote ({e}); reintentando fila por fila...")
+            restantes = []
+            for rep in _pendientes:
+                try:
+                    guardar_repeticion(**rep)
+                except (ErrorBaseDatos, psycopg2.OperationalError):
+                    restantes.append(rep)
+                except psycopg2.Error as err_fila:
+                    print(f"[BD] Repetición descartada por error de datos: {err_fila}")
+            _pendientes[:] = restantes
+        return len(_pendientes)
+
+
+# =============================================================================
+# RANKING DE REPETICIONES (Top por paciente para feria / landing)
+# =============================================================================
+
+def obtener_ranking_repeticiones(limite=20):
+    """Devuelve el máximo de repeticiones logradas en una serie por cada paciente,
+    ordenado de mayor a menor."""
+    return consultar("""
+        WITH reps_por_sesion AS (
+            SELECT
+                s.id AS sesion_id,
+                s.paciente_id,
+                s.fecha_hora,
+                COUNT(r.id)::INTEGER AS total_reps
+            FROM sesiones s
+            JOIN repeticiones r ON r.sesion_id = s.id
+            GROUP BY s.id, s.paciente_id, s.fecha_hora
+        )
+        SELECT
+            p.id AS paciente_id,
+            p.nombre,
+            MAX(rs.total_reps) AS max_repeticiones,
+            COUNT(rs.sesion_id)::INTEGER AS total_series,
+            MAX(rs.fecha_hora) AS ultima_sesion
+        FROM pacientes p
+        JOIN reps_por_sesion rs ON rs.paciente_id = p.id
+        GROUP BY p.id, p.nombre
+        ORDER BY max_repeticiones DESC, ultima_sesion DESC
+        LIMIT %s
+    """, (limite,))
