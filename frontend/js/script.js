@@ -535,10 +535,107 @@ async function peticionConAviso(endpoint, metodo = "GET", datos = null) {
 async function cargarEjercicios() {
     ejerciciosBD = await peticionBackendREST("/ejercicios");
     const select = document.getElementById("selectEjercicioLive");
-    select.innerHTML = ejerciciosBD
-        .map((e) => `<option value="${e.id}">${escaparHTML(e.nombre)}</option>`)
-        .join("");
+    const seleccionAnterior = select.value;
+    select.innerHTML = ejerciciosBD.length === 0
+        ? `<option value="">Sin ejercicios (agregue uno en Gestión de Pacientes)</option>`
+        : ejerciciosBD.map((e) => `<option value="${e.id}">${escaparHTML(e.nombre)}</option>`).join("");
+    if (ejerciciosBD.some((e) => String(e.id) === seleccionAnterior)) {
+        select.value = seleccionAnterior;
+    }
+    renderizarTablaEjercicios();
     actualizarNombresNodos();
+}
+
+/* ---------------------- CRUD de Ejercicios (RF8) ---------------------- */
+
+function renderizarTablaEjercicios() {
+    const tbody = document.getElementById("tablaEjerciciosBody");
+    if (!tbody) return;
+    if (ejerciciosBD.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5" class="table-subtext">No hay ejercicios. Use "+ Agregar Ejercicio".</td></tr>`;
+        return;
+    }
+    tbody.innerHTML = ejerciciosBD.map((e) => {
+        const etq = etiquetasNodos(e);
+        const enUso = Number(e.total_patrones) > 0;
+        const uso = enUso
+            ? `${e.total_patrones} patrón(es) · ${e.total_sesiones} sesión(es)`
+            : "Sin uso";
+        return `
+            <tr>
+                <td>
+                    <strong>${escaparHTML(e.nombre)}</strong>
+                    <span class="table-subtext">${escaparHTML(e.descripcion || "")}</span>
+                </td>
+                <td>${escaparHTML(etq.nodo1)}</td>
+                <td>${escaparHTML((e.etiqueta_angulo_3 || e.etiqueta_angulo_2) ? etq.nodo2 : "--")}</td>
+                <td><span class="table-subtext">${uso}</span></td>
+                <td class="table-actions">
+                    <button class="btn-link" onclick="abrirModalEjercicio(${e.id})">Editar</button>
+                    <button class="btn-link text-red" onclick="eliminarEjercicio(${e.id})"
+                        ${enUso ? 'title="Tiene patrones grabados: solo se puede editar"' : ""}>Eliminar</button>
+                </td>
+            </tr>`;
+    }).join("");
+}
+
+function abrirModalEjercicio(ejercicioId = null) {
+    document.getElementById("formEjercicio").reset();
+    document.getElementById("ejercicioIdEdicion").value = ejercicioId ?? "";
+    document.getElementById("modalEjercicioTitulo").innerText = ejercicioId ? "Editar Ejercicio" : "Agregar Ejercicio";
+    if (ejercicioId) {
+        const e = ejerciciosBD.find((x) => x.id === ejercicioId);
+        document.getElementById("ejNombre").value = e.nombre;
+        document.getElementById("ejNodos").value = e.nodos_requeridos ?? 2;
+        document.getElementById("ejEtiqueta1").value = e.etiqueta_angulo_1 ?? "";
+        document.getElementById("ejEtiqueta3").value = e.etiqueta_angulo_3 ?? e.etiqueta_angulo_2 ?? "";
+        document.getElementById("ejDescripcion").value = e.descripcion ?? "";
+    }
+    document.getElementById("modalEjercicio").classList.remove("hidden");
+}
+
+function cerrarModalEjercicio() {
+    document.getElementById("modalEjercicio").classList.add("hidden");
+}
+
+async function guardarEjercicio(event) {
+    event.preventDefault();
+    const id = document.getElementById("ejercicioIdEdicion").value;
+    const anterior = id ? ejerciciosBD.find((x) => String(x.id) === id) : null;
+    const datos = {
+        nombre: document.getElementById("ejNombre").value,
+        nodos_requeridos: document.getElementById("ejNodos").value,
+        etiqueta_angulo_1: document.getElementById("ejEtiqueta1").value,
+        // Nodo 2 se guarda en etiqueta_angulo_3 (inclinación postural); la 2 (desviación) se conserva
+        etiqueta_angulo_2: anterior ? anterior.etiqueta_angulo_2 : null,
+        etiqueta_angulo_3: document.getElementById("ejEtiqueta3").value,
+        descripcion: document.getElementById("ejDescripcion").value
+    };
+    try {
+        if (id) {
+            await peticionConAviso(`/ejercicios/${id}`, "PUT", datos);
+        } else {
+            await peticionConAviso("/ejercicios", "POST", datos);
+        }
+    } catch {
+        return;   // el modal queda abierto para corregir
+    }
+    cerrarModalEjercicio();
+    await cargarEjercicios();
+    await cargarPacientes();          // la tabla de pacientes muestra el nombre del ejercicio del patrón
+    seleccionarPacienteEjercicio();
+}
+
+async function eliminarEjercicio(ejercicioId) {
+    const e = ejerciciosBD.find((x) => x.id === ejercicioId);
+    if (!confirm(`¿Eliminar el ejercicio "${e.nombre}"?`)) return;
+    try {
+        await peticionConAviso(`/ejercicios/${ejercicioId}`, "DELETE");
+    } catch {
+        return;   // ej. tiene patrones grabados: la API explica por qué
+    }
+    await cargarEjercicios();
+    seleccionarPacienteEjercicio();
 }
 
 async function cargarPacientes() {

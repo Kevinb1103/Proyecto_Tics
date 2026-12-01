@@ -36,6 +36,8 @@ sock.bind((UDP_BIND_IP, UDP_PORT))
 sock.setblocking(False)
 
 serie_activa = False
+ultimo_reenvio_start = 0.0
+INTERVALO_REENVIO_START = 2.0   # s entre reintentos de START a nodos caídos
 calibrando_hasta = 0.0
 
 # Variables de estado para la grabación del patrón y la evaluación de rango (depende del ejercicio)
@@ -392,10 +394,31 @@ async def manejar_web(websocket):
         print("Página web desconectada")
 
 
+def reenviar_start_a_nodos_caidos(ahora: float):
+    """RNF6 - Reconexión automática: si un nodo se reinicia o pierde el WiFi durante la serie,
+    al volver queda en Standby esperando START. Mientras la serie siga activa, se lo
+    reenviamos (el firmware ignora START si ya está transmitiendo, así que no afecta a los demás)."""
+    global ultimo_reenvio_start
+    if not serie_activa or ahora - ultimo_reenvio_start < INTERVALO_REENVIO_START:
+        return
+    caidos = [nid for nid, info in estado_nodos.items() if ahora - info["ultimo_rx"] > 1.0]
+    if not caidos:
+        return
+    ultimo_reenvio_start = ahora
+    destinos = {UDP_BROADCAST_IP} | {info["ip"] for info in estado_nodos.values() if info["ip"]}
+    for ip_destino in destinos:
+        try:
+            sock.sendto(b"START", (ip_destino, UDP_PORT))
+        except OSError:
+            pass   # hotspot apagado: se reintenta en el próximo ciclo
+
+
 async def monitorear_nodos():
-    """Actualiza el estado de conexión de los nodos en la web cada 0.5 s."""
+    """Actualiza el estado de conexión de los nodos en la web cada 0.5 s
+    y reactiva los nodos que se reconectan durante una serie."""
     while True:
         await asyncio.sleep(0.5)
+        reenviar_start_a_nodos_caidos(time.time())
         if not clientes:
             continue
         ahora = time.time()

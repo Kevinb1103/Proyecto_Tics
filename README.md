@@ -12,7 +12,7 @@ Sistema IoT multinodo de bajo costo diseñado para capturar, procesar y evaluar 
 El ecosistema opera en una red local inalámbrica (WLAN / Hotspot dedicado) dividida en tres capas:
 
 1. **Capa de Captura (Hardware / Firmware):** Nodos inalámbricos basados en **ESP32-C3 Super Mini** y sensores inerciales **MPU6050** (6 ejes vía bus I2C) alimentados por baterías LiPo de 3,7 V. Muestrean a ~100 Hz y envían datagramas binarios compactos mediante **UDP**.
-2. **Capa de Procesamiento (Backend):** Servidor asíncrono en **Python** (`asyncio` + **FastAPI** + **WebSockets**) que fusiona los datos inerciales, calcula rotaciones relativas mediante cuaterniones, detecta desviaciones respecto a una repetición patrón y persiste la síntesis de sesiones en **PostgreSQL**.
+2. **Capa de Procesamiento (Backend):** Servidor asíncrono en **Python** (`asyncio` + **WebSockets** + API REST con `http.server`) que fusiona los datos inerciales, fusiona giroscopio y acelerómetro con el **filtro de Madgwick**, calcula rotaciones relativas mediante cuaterniones, detecta desviaciones respecto a una repetición patrón y persiste la síntesis de sesiones en **PostgreSQL**.
 3. **Capa de Visualización (Frontend):** Interfaz web ligera (**HTML5, CSS3, JavaScript, Chart.js y Web Audio API**) con gráficas en tiempo real, simulación postural 2D, alertas sonoras inmediatas (880 Hz) y exportación de fichas clínicas en PDF y CSV.
 
 ---
@@ -25,7 +25,8 @@ Proyecto_Tics/
 │   └── codigo_esp.cpp               # Firmware C/C++ para ESP32-C3 + MPU6050 (I2C y envío UDP a 100 Hz)
 ├── backend/
 │   ├── servidor.py                  # Receptor UDP asíncrono, procesamiento biomecánico y WebSocket
-│   ├── api_rest.py                  # Endpoints RESTful en FastAPI para gestión clínica
+│   ├── api_rest.py                  # API REST (http.server) para gestión clínica + sirve la página web
+│   ├── madgwick.py                  # Filtro de Madgwick (cuaterniones) para la orientación de cada nodo
 │   ├── simulacion_de_paquetes.py    # Emulador de tramas UDP para pruebas sin hardware físico
 │   ├── iniciar.bat / iniciar.sh     # Scripts de arranque rápido (Windows y Linux/macOS)
 │   ├── requirements.txt             # Dependencias de Python
@@ -79,5 +80,5 @@ Proyecto_Tics/
 3. Compilar y cargar en cada placa ESP32-C3.
 
 ### 5. Interfaz Web
-* Abrir `frontend/index.html` en un navegador moderno (Chrome o Edge), verificando que el indicador superior cambie a estado conectado.
+* Con el servidor corriendo, abrir **http://127.0.0.1:8001** en un navegador moderno (Chrome o Edge) y verificar que el indicador superior cambie a estado conectado. `iniciar.bat` la abre sola.
 * Para pruebas sin sensores físicos conectados, ejecutar `python backend/simulacion_de_paquetes.py` en una terminal paralela.

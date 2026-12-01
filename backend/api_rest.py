@@ -9,6 +9,10 @@ Además sirve la página web: abrir http://127.0.0.1:8001 en el navegador.
 
 Rutas:
     GET    /api/ejercicios
+    POST   /api/ejercicios
+    GET    /api/ejercicios/<id>
+    PUT    /api/ejercicios/<id>
+    DELETE /api/ejercicios/<id>                (solo si ningún patrón lo usa)
     GET    /api/pacientes
     POST   /api/pacientes
     GET    /api/pacientes/<id>
@@ -81,6 +85,30 @@ def leer_datos_paciente(cuerpo):
     }
 
 
+def texto_o_none(valor):
+    valor = (valor or "").strip() if isinstance(valor, str) else valor
+    return valor or None
+
+
+def leer_datos_ejercicio(cuerpo):
+    nombre = (cuerpo.get("nombre") or "").strip()
+    etiqueta_1 = (cuerpo.get("etiqueta_angulo_1") or "").strip()
+    if not nombre or not etiqueta_1:
+        raise ErrorPeticion(400, "El nombre y lo que mide el Nodo 1 son obligatorios")
+    nodos = numero_o_none(cuerpo.get("nodos_requeridos"))
+    nodos = int(nodos) if nodos is not None else 2
+    if not (1 <= nodos <= 4):
+        raise ErrorPeticion(400, "Los nodos requeridos deben estar entre 1 y 4")
+    return {
+        "nombre": nombre,
+        "descripcion": texto_o_none(cuerpo.get("descripcion")),
+        "nodos_requeridos": nodos,
+        "etiqueta_angulo_1": etiqueta_1,
+        "etiqueta_angulo_2": texto_o_none(cuerpo.get("etiqueta_angulo_2")),
+        "etiqueta_angulo_3": texto_o_none(cuerpo.get("etiqueta_angulo_3")),
+    }
+
+
 def entero(texto):
     try:
         return int(texto)
@@ -95,8 +123,34 @@ def entero(texto):
 def atender(metodo, partes, query, cuerpo):
     """partes = ruta dividida, ej: /api/pacientes/3/sesiones -> ['pacientes', '3', 'sesiones']"""
 
-    if partes == ["ejercicios"] and metodo == "GET":
-        return 200, db.listar_ejercicios()
+    # ---------------- Ejercicios (CRUD - RF8) ----------------
+    if partes and partes[0] == "ejercicios":
+        if len(partes) == 1:
+            if metodo == "GET":
+                return 200, db.listar_ejercicios()
+            if metodo == "POST":
+                return 201, db.crear_ejercicio(**leer_datos_ejercicio(cuerpo))
+
+        if len(partes) == 2:
+            ejercicio_id = entero(partes[1])
+            if metodo == "GET":
+                ejercicio = db.obtener_ejercicio(ejercicio_id)
+                if ejercicio is None:
+                    raise ErrorPeticion(404, "Ejercicio no encontrado")
+                return 200, ejercicio
+            if metodo == "PUT":
+                ejercicio = db.actualizar_ejercicio(ejercicio_id, **leer_datos_ejercicio(cuerpo))
+                if not isinstance(ejercicio, dict):
+                    raise ErrorPeticion(404, "Ejercicio no encontrado")
+                return 200, ejercicio
+            if metodo == "DELETE":
+                resultado = db.eliminar_ejercicio(ejercicio_id)
+                if resultado == "no_existe":
+                    raise ErrorPeticion(404, "Ejercicio no encontrado")
+                if resultado == "en_uso":
+                    raise ErrorPeticion(409, "No se puede eliminar: hay pacientes con patrones grabados "
+                                             "para este ejercicio. Edítelo en vez de borrarlo.")
+                return 200, {"ok": True}
 
     if partes == ["ranking"] and metodo == "GET":
         limite = entero(query.get("limite", [20])[0])

@@ -75,7 +75,53 @@ def ejecutar(sql, params=()):
 # =============================================================================
 
 def listar_ejercicios():
-    return consultar("SELECT * FROM ejercicios ORDER BY id")
+    """Ejercicios con cuántos patrones y sesiones los usan (para saber si se pueden borrar)."""
+    return consultar("""
+        SELECT e.*,
+               (SELECT COUNT(*) FROM patrones pa WHERE pa.ejercicio_id = e.id) AS total_patrones,
+               (SELECT COUNT(*) FROM sesiones s
+                  JOIN patrones pa ON pa.id = s.patron_id
+                 WHERE pa.ejercicio_id = e.id) AS total_sesiones
+        FROM ejercicios e
+        ORDER BY e.id
+    """)
+
+
+def obtener_ejercicio(ejercicio_id):
+    return consultar("SELECT * FROM ejercicios WHERE id = %s", (ejercicio_id,), uno=True)
+
+
+def crear_ejercicio(nombre, descripcion=None, nodos_requeridos=2,
+                    etiqueta_angulo_1=None, etiqueta_angulo_2=None, etiqueta_angulo_3=None):
+    return ejecutar("""
+        INSERT INTO ejercicios (nombre, descripcion, nodos_requeridos,
+                                etiqueta_angulo_1, etiqueta_angulo_2, etiqueta_angulo_3)
+        VALUES (%s, %s, %s, %s, %s, %s)
+        RETURNING *
+    """, (nombre, descripcion, nodos_requeridos, etiqueta_angulo_1, etiqueta_angulo_2, etiqueta_angulo_3))
+
+
+def actualizar_ejercicio(ejercicio_id, nombre, descripcion=None, nodos_requeridos=2,
+                         etiqueta_angulo_1=None, etiqueta_angulo_2=None, etiqueta_angulo_3=None):
+    return ejecutar("""
+        UPDATE ejercicios
+        SET nombre = %s, descripcion = %s, nodos_requeridos = %s,
+            etiqueta_angulo_1 = %s, etiqueta_angulo_2 = %s, etiqueta_angulo_3 = %s
+        WHERE id = %s
+        RETURNING *
+    """, (nombre, descripcion, nodos_requeridos, etiqueta_angulo_1, etiqueta_angulo_2,
+          etiqueta_angulo_3, ejercicio_id))
+
+
+def eliminar_ejercicio(ejercicio_id):
+    """Solo se borra si ningún patrón lo usa: así nunca se pierde el historial de un paciente.
+    Devuelve 'borrado', 'no_existe' o 'en_uso'."""
+    en_uso = consultar("SELECT COUNT(*) AS n FROM patrones WHERE ejercicio_id = %s",
+                       (ejercicio_id,), uno=True)["n"]
+    if en_uso > 0:
+        return "en_uso"
+    borrados = ejecutar("DELETE FROM ejercicios WHERE id = %s", (ejercicio_id,))
+    return "borrado" if borrados else "no_existe"
 
 
 # =============================================================================
