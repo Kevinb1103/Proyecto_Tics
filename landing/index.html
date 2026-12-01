@@ -19,6 +19,7 @@
         <span>Monitoreo biomecánico IoT</span>
       </div>
       <nav class="site-nav" aria-label="Secciones">
+        <a href="#ranking">Ranking</a>
         <a href="#problema">Problema</a>
         <a href="#como">Cómo funciona</a>
         <a href="#arquitectura">Arquitectura</a>
@@ -67,6 +68,35 @@
           <span>Gráfico ilustrativo</span>
         </figcaption>
       </figure>
+    </section>
+
+    <!-- Ranking Feria -->
+    <section id="ranking" class="section">
+      <div class="container">
+        <div class="ranking-head">
+          <div class="section-intro">
+            <p class="eyebrow">Desafío en vivo · Feria 2026</p>
+            <h2 class="title-lg">Top de repeticiones.</h2>
+            <p>Mejor serie registrada por cada participante en el stand, ordenada de mayor a menor y actualizada automáticamente desde la base de datos.</p>
+          </div>
+          <div class="ranking-controls">
+            <span id="rankingStatus" class="label">Conectando...</span>
+            <button id="btnRefreshRanking" class="btn btn--ghost btn--sm" type="button">Actualizar</button>
+          </div>
+        </div>
+
+        <div class="ranking-board" aria-live="polite">
+          <div class="ranking-header" aria-hidden="true">
+            <span>#</span>
+            <span>Participante</span>
+            <span class="ranking-col-series">Series</span>
+            <span class="ranking-col-reps">Mejor serie</span>
+          </div>
+          <ol id="rankingList" class="ranking-list">
+            <li class="ranking-empty">Cargando ranking...</li>
+          </ol>
+        </div>
+      </div>
     </section>
 
     <!-- Problema -->
@@ -331,5 +361,6 @@
     </div>
   </footer>
 
+<script src="ranking.js" defer></script>
 </body>
 </html>
