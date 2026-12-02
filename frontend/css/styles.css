@@ -1043,7 +1043,7 @@ body {
 /* --- Gráfico + figura --- */
 .fila-vivo {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 150px;
+    grid-template-columns: minmax(0, 1fr) 200px;
     gap: 1rem;
 }
 
@@ -1070,15 +1070,15 @@ body {
 
 .figura-titulo {
     color: #e2e8f0;
-    font-size: 0.72rem;
+    font-size: 0.8rem;
     margin: 0;
 }
 
 .figura-canvas {
     background: #0f172a;
     border-radius: 8px;
-    width: 120px;
-    height: 128px;   /* misma proporción que 300x320 */
+    width: 170px;
+    height: 181px;   /* misma proporción que 300x320 */
 }
 
 .figura-leyenda {
