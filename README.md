@@ -19,31 +19,63 @@ El ecosistema opera en una red local inalámbrica (WLAN / Hotspot dedicado) divi
 
 ## Estructura del Repositorio
 
+## Estructura del Proyecto
+
 ```text
-Proyecto_Tics/
-├── esp32/
-│   └── codigo_esp.cpp               # Firmware C/C++ para ESP32-C3 + MPU6050 (I2C y envío UDP a 100 Hz)
+Proyecto_Tics-main/
+├── README.md
 ├── backend/
-│   ├── servidor.py                  # Receptor UDP asíncrono, procesamiento biomecánico y WebSocket
-│   ├── api_rest.py                  # API REST (http.server) para gestión clínica + sirve la página web
-│   ├── madgwick.py                  # Filtro de Madgwick (cuaterniones) para la orientación de cada nodo
-│   ├── simulacion_de_paquetes.py    # Emulador de tramas UDP para pruebas sin hardware físico
-│   ├── iniciar.bat / iniciar.sh     # Scripts de arranque rápido (Windows y Linux/macOS)
-│   ├── requirements.txt             # Dependencias de Python
+│   ├── .gitignore
+│   ├── README.md
+│   ├── api_rest.py
+│   ├── iniciar.bat
+│   ├── iniciar.sh
+│   ├── iniciar_complementario.bat
+│   ├── madgwick.py
+│   ├── requirements.txt
+│   ├── servidor.py
+│   ├── simulacion_de_paquetes.py
 │   └── db/
-│       ├── schema.sql               # Esquema relacional de PostgreSQL (pacientes, patrones, sesiones)
-│       ├── database.py              # Capa de conexión y consultas CRUD
-│       └── probar_conexion.py       # Script de verificación de base de datos
+│       ├── __init__.py
+│       ├── database.py
+│       ├── migrar_sesiones_series.sql
+│       ├── probar_conexion.py
+│       ├── ranking_sin_alertas.sql
+│       └── schema.sql
+├── docs/
+│   ├── Carcasa_tics_final.stl
+│   ├── Poster de Tics (1).png
+│   └── Proyecto_En_TICs_4_informe final.pdf
+├── esp32/
+│   └── codigo_esp.cpp
 ├── frontend/
-│   ├── index.html                   # Dashboard clínico (monitoreo en vivo, post-serie y pacientes)
-│   ├── css/styles.css               # Estilos de la aplicación web
-│   └── js/script.js                 # Lógica WebSocket, Chart.js, Web Audio API y reportes PDF/CSV
+│   ├── favicon.png
+│   ├── index.html
+│   ├── logo.png
+│   ├── css/
+│   │   └── styles.css
+│   └── js/
+│       └── script.js
 ├── landing/
-│   ├── index.html                   # Landing page informativa del proyecto (desplegada en Vercel)
-│   └── styles.css                   # Estilos de la landing page
-└── docs/
-    ├── Carcasa_tics_final.stl       # Modelo 3D listo para impresión (filamento PLA)
-    └── Poster de Tics (1).png       # Póster técnico de presentación
+│   ├── favicon.png
+│   ├── index.html
+│   ├── logo.png
+│   ├── ranking.js
+│   ├── styles.css
+│   └── api/
+│       └── ranking.js
+└── simulador/
+    ├── README.md
+    ├── index.html
+    ├── iniciar_simulador.bat
+    ├── iniciar_simulador.sh
+    ├── simulador.css
+    ├── simulador.js
+    ├── simulador.py
+    └── movimientos/
+        ├── curl_ejemplo.json
+        ├── sentadilla_ejemplo.json
+        └── sentadilla_incompleta.json
 ```
 
 ---
