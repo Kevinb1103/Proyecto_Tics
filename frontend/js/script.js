@@ -292,6 +292,7 @@ function actualizarTelemetriaEnVivo(anguloActual, anguloPatron, estadoEval = nul
             const btnPatron = document.getElementById("btnGrabarPatron");
             if (btnPatron) btnPatron.innerText = "Grabando... (Haz 1 rep y vuelve a 0°)";
         } else if (estadoEval === "PATRON_GUARDADO") {
+            if (!patronListo) { patronListo = true; actualizarPasos(); }
             tituloMostrar = "¡Patrón Personalizado Guardado!";
             subMostrar = mensajeEval;
             const btnPatron = document.getElementById("btnGrabarPatron");
@@ -377,7 +378,7 @@ function limpiarLogAlertas() {
 
     document.getElementById("logAlertasContainer").innerHTML = `
         <div id="logPlaceholder" class="log-placeholder">
-            Sin alertas detectadas. Active la simulación o conecte el servidor para registrar desviaciones biomecánicas en tiempo real.
+            Sin alertas. Aquí aparece cada repetición que sale del patrón.
         </div>
     `;
 }
@@ -387,7 +388,7 @@ function limpiarLogAlertas() {
  * ============================================================================ */
 
 function cambiarTab(tabId) {
-    const vistas = ["tabLive", "tabPostSerie", "tabPacientes", "tabManual"];
+    const vistas = ["tabLive", "tabPostSerie", "tabPacientes", "tabEjercicios", "tabManual"];
     vistas.forEach((id) => {
         document.getElementById(id).classList.toggle("hidden", id !== tabId);
     });
@@ -396,6 +397,7 @@ function cambiarTab(tabId) {
         tabLive: "btnTabLive",
         tabPostSerie: "btnTabPostSerie",
         tabPacientes: "btnTabPacientes",
+        tabEjercicios: "btnTabEjercicios",
         tabManual: "btnTabManual"
     };
 
@@ -484,10 +486,34 @@ function restaurarNodo() {
 
 let temporizadorCalibracion = null;
 
+/* ---------------------- Pasos de la pestaña "2. Medir" ---------------------- */
+// Cada paso se marca con ✓ cuando está listo; el siguiente pendiente se resalta.
+let calibracionOk = false;   // última calibración exitosa (se reinicia al cambiar persona/ejercicio)
+let patronListo = false;     // el servidor informó que hay patrón para persona + ejercicio
+
+function actualizarPasos() {
+    const ids = idsSeleccionados();
+    const listos = [
+        ids.paciente_id !== null && ids.ejercicio_id !== null,
+        serieRealActiva,
+        calibracionOk,
+        patronListo
+    ];
+    const siguiente = listos.indexOf(false);   // -1 = todo listo → paso 5 (repeticiones)
+    for (let n = 1; n <= 5; n++) {
+        const paso = document.getElementById(`paso${n}`);
+        if (!paso) continue;
+        const hecho = n <= 4 && listos[n - 1];
+        paso.classList.toggle("paso-hecho", hecho);
+        paso.classList.toggle("paso-actual", siguiente === -1 ? n === 5 : n === siguiente + 1);
+        paso.querySelector(".paso-num").innerText = hecho ? "✓" : String(n);
+    }
+}
+
 async function ejecutarZeroing() {
     if (websocketCliente && websocketCliente.readyState === WebSocket.OPEN) {
         if (!serieRealActiva) {
-            alert("Primero presiona 'Iniciar Serie' para despertar los sensores antes de calibrar.");
+            alert("Primero presione 'Iniciar Serie' (paso 2) para despertar los sensores antes de calibrar.");
             return;
         }
         websocketCliente.send(JSON.stringify({ accion: "CALIBRAR" }));
@@ -532,6 +558,9 @@ function mostrarResultadoCalibracion(nodos) {
     const conDatos = Object.values(nodos).filter((r) => r !== "sin_datos");
     const todoOk = conDatos.length > 0 && conDatos.every((r) => r === "ok");
 
+    calibracionOk = todoOk && conDatos.length === 2;
+    actualizarPasos();
+
     let titulo;
     if (todoOk && conDatos.length === 2) {
         titulo = "¡Calibración completada! La postura actual ahora es 0°.";
@@ -551,7 +580,7 @@ async function grabarPatron() {
         return;
     }
     if (!serieRealActiva) {
-        alert("Primero presiona 'Iniciar Serie' y calibra en 0° antes de grabar el patrón.");
+        alert("Primero presione 'Iniciar Serie' (paso 2) y calibre (paso 3) antes de grabar el patrón.");
         return;
     }
 
@@ -578,7 +607,7 @@ async function grabarPatron() {
 // Datos cargados desde PostgreSQL (vía api_rest.py)
 let pacientesBD = [];
 let ejerciciosBD = [];
-let sesionPostSerie = null;   // sesión mostrada en "Análisis Post-Serie"
+let sesionPostSerie = null;   // sesión mostrada en la pestaña "3. Resultados"
 let patronEnModal = null;     // patrón abierto en el modal de patrón
 
 /** Evita que un nombre con < > rompa el HTML al insertarlo en la tabla. */
@@ -610,7 +639,7 @@ async function cargarEjercicios() {
     const select = document.getElementById("selectEjercicioLive");
     const seleccionAnterior = select.value;
     select.innerHTML = ejerciciosBD.length === 0
-        ? `<option value="">Sin ejercicios (agregue uno en Gestión de Pacientes)</option>`
+        ? `<option value="">Sin ejercicios (agregue uno en la pestaña Ejercicios)</option>`
         : ejerciciosBD.map((e) => `<option value="${e.id}">${escaparHTML(e.nombre)}</option>`).join("");
     if (ejerciciosBD.some((e) => String(e.id) === seleccionAnterior)) {
         select.value = seleccionAnterior;
@@ -716,7 +745,7 @@ async function cargarPacientes() {
     const select = document.getElementById("selectPacienteLive");
     const seleccionAnterior = select.value;
     if (pacientesBD.length === 0) {
-        select.innerHTML = `<option value="">Sin pacientes (agregue uno en Gestión de Pacientes)</option>`;
+        select.innerHTML = `<option value="">Sin personas (agregue una en la pestaña 1. Personas)</option>`;
     } else {
         select.innerHTML = pacientesBD
             .map((p) => `<option value="${p.id}">${escaparHTML(p.nombre)}</option>`)
@@ -725,6 +754,7 @@ async function cargarPacientes() {
             select.value = seleccionAnterior;
         }
     }
+    actualizarPasos();
 }
 
 function renderizarTablaPacientes() {
@@ -820,6 +850,9 @@ function actualizarNombresNodos() {
 /** Avisa al servidor qué paciente/ejercicio está activo para que cargue su patrón. */
 function seleccionarPacienteEjercicio() {
     actualizarNombresNodos();
+    calibracionOk = false;
+    patronListo = false;
+    actualizarPasos();
     const ids = idsSeleccionados();
     if (ids.paciente_id === null || ids.ejercicio_id === null) return;
     if (websocketCliente && websocketCliente.readyState === WebSocket.OPEN) {
@@ -831,6 +864,8 @@ function seleccionarPacienteEjercicio() {
 function manejarMensajeSesion(msg) {
     const info = document.getElementById("infoPatronLive");
     if (msg.tipo === "patron") {
+        patronListo = Boolean(msg.existe);
+        actualizarPasos();
         if (msg.existe) {
             info.innerText = `Patrón guardado: ${msg.angulo_patron}° (±${msg.tolerancia}°)`;
             document.getElementById("inputTolerancia").value = msg.tolerancia;
@@ -844,7 +879,7 @@ function manejarMensajeSesion(msg) {
             : "Serie en vivo SIN guardar (sin paciente o sin conexión a la base de datos).";
     } else if (msg.tipo === "sesion_cerrada") {
         if (msg.sesion_id) {
-            info.innerText = `Sesión #${msg.sesion_id} guardada con ${msg.repeticiones} repetición(es). Ver "Análisis Post-Serie".`;
+            info.innerText = `Sesión #${msg.sesion_id} guardada con ${msg.repeticiones} repetición(es). Ver pestaña "3. Resultados".`;
             cargarAnalisisSesion(msg.sesion_id);
         }
         cargarPacientes();   // actualiza contador de sesiones y patrón en la tabla
@@ -1030,7 +1065,7 @@ async function verPatronPaciente(pacienteId) {
         sub.innerText = `Ejercicio: ${ejercicio ? ejercicio.nombre : "--"} | Peak de referencia: ${patronEnModal.angulo_principal_ref}°${incl} (forma de la curva ilustrativa)`;
         document.getElementById("patronTolInput").value = patronEnModal.umbral_tolerancia;
     } else {
-        sub.innerText = `Ejercicio: ${ejercicio ? ejercicio.nombre : "--"} | Sin patrón grabado: use "Grabar Repetición Patrón" en Monitoreo en Vivo.`;
+        sub.innerText = `Ejercicio: ${ejercicio ? ejercicio.nombre : "--"} | Sin patrón grabado: use "Grabar Repetición Patrón" en la pestaña 2. Medir.`;
     }
     document.getElementById("modalPatron").classList.remove("hidden");
 
@@ -1483,6 +1518,7 @@ function dibujarCurl(ctx, anguloActual, anguloNodo2, ref, hayError) {
 
 window.addEventListener("DOMContentLoaded", () => {
     actualizarIndicadorSegmentos(0, null, null, 10, false);
+    actualizarPasos();
 });
 
 let serieRealActiva = false;
@@ -1506,7 +1542,7 @@ function toggleSerieReal() {
             alert("No hay paciente seleccionado: la serie se mostrará en vivo pero NO se guardará en la base de datos.");
         }
         websocketCliente.send(JSON.stringify({ accion: "START", ...ids }));
-        btn.innerText = "Detener Serie";
+        btn.innerText = "Detener y Guardar Serie";
         btn.className = "btn btn-amber";
         actualizarEstadoConexionUI(true, "Serie Activa (100 Hz UDP)");
     } else {
@@ -1515,7 +1551,7 @@ function toggleSerieReal() {
         btn.className = "btn btn-emerald";
         actualizarEstadoConexionUI(true, "Servidor Conectado (Standby 0 Hz)");
     }
-    
+    actualizarPasos();
 }
 function actualizarTarjetasNodos(nodos, nodoTimeout) {
     [1, 2].forEach((id) => {

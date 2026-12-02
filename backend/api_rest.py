@@ -276,6 +276,12 @@ class ManejadorAPI(SimpleHTTPRequestHandler):
             print(f"[API] Error inesperado en {metodo} {self.path}: {e!r}")
             self._responder(500, {"error": f"Error interno: {e}"})
 
+    def end_headers(self):
+        # Que el navegador no use una copia vieja del HTML/CSS/JS después de actualizar el código
+        if not self._es_api():
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
+
     def _es_api(self):
         return self.path == "/api" or self.path.startswith("/api/")
 

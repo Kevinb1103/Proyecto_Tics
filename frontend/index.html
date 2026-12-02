@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Monitoreo Biomecánico IoT - UDP</title>
     <!-- Hoja de estilos nativa (Sin dependencias de frameworks CSS externos) -->
-    <link rel="stylesheet" href="./css/styles.css">
+    <link rel="stylesheet" href="./css/styles.css?v=4">
     <!-- Librería gráfica Chart.js (Requerimiento de visualización RF7 / RNF4) -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
@@ -16,17 +16,18 @@
     <!-- ENCABEZADO Y NAVEGACIÓN PRINCIPAL -->
     <header class="app-header">
         <div class="brand-group">
-            <h1 class="brand-title">Sistema IoT de Monitoreo Biomecánico</h1>
-            <p class="brand-subtitle">Escuela de Informática y Telecomunicaciones - UDP</p>
+            <h1 class="brand-title">BeepMotion</h1>
+            <p class="brand-subtitle">Monitoreo biomecánico con 2 sensores · UDP</p>
         </div>
 
+        <!-- Orden de las pestañas = orden de uso: registrar → medir → revisar -->
         <nav class="nav-tabs" aria-label="Navegación principal">
-            <button id="btnTabLive" class="nav-tab active" onclick="cambiarTab('tabLive')">Monitoreo en Vivo</button>
-            <button id="btnTabPostSerie" class="nav-tab" onclick="cambiarTab('tabPostSerie')">Análisis
-                Post-Serie</button>
-            <button id="btnTabPacientes" class="nav-tab" onclick="cambiarTab('tabPacientes')">Gestión de
-                Pacientes</button>
-            <button id="btnTabManual" class="nav-tab" onclick="cambiarTab('tabManual')">Manual de Uso</button>
+            <button id="btnTabPacientes" class="nav-tab" onclick="cambiarTab('tabPacientes')">1. Personas</button>
+            <button id="btnTabLive" class="nav-tab active" onclick="cambiarTab('tabLive')">2. Medir</button>
+            <button id="btnTabPostSerie" class="nav-tab" onclick="cambiarTab('tabPostSerie')">3. Resultados</button>
+            <span class="nav-separador" aria-hidden="true"></span>
+            <button id="btnTabEjercicios" class="nav-tab nav-tab-sec" onclick="cambiarTab('tabEjercicios')">Ejercicios</button>
+            <button id="btnTabManual" class="nav-tab nav-tab-sec" onclick="cambiarTab('tabManual')">Ayuda</button>
         </nav>
 
         <div class="header-Status-actions">
@@ -34,9 +35,6 @@
                 <span id="statusDot" class="status-dot dot-offline"></span>
                 <span id="statusText">Servidor Offline</span>
             </span>
-            <button id="btnControlSerie" class="btn btn-emerald" onclick="toggleSerieReal()">
-                Iniciar Serie
-            </button>
             <button id="btnSimular" class="btn btn-indigo" onclick="toggleSimulacion()"
                 title="Animación en el navegador para mostrar la interfaz sin nodos ni servidor. No guarda datos.">
                 Demo sin Servidor
@@ -48,199 +46,196 @@
     <main class="main-container">
 
         <!-- =================================================================
-             VISTA 1: MONITOREO EN VIVO (RF3, RF4, RF5, RF6)
+             PESTAÑA "2. MEDIR" (RF3, RF4, RF5, RF6)
+             Pensada para caber en una pantalla de notebook sin scroll:
+             izquierda = preparación y controles; derecha = gráfico + figura.
+             Los sensores solo transmiten después de "Iniciar Serie",
+             por eso el orden de los controles es 2 → 3 → 4.
              ================================================================= -->
         <div id="tabLive" class="tab-view">
-            <div class="live-grid">
+            <div class="medir-grid">
 
-                <!-- Columna Izquierda: Configuración y Selección Biomecánica -->
-                <section class="card">
-                    <div class="card-header">
-                        <h2 class="card-title">Parámetros del Ejercicio</h2>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="selectPacienteLive" class="form-label">Paciente Seleccionado</label>
-                        <select id="selectPacienteLive" class="form-control" onchange="seleccionarPacienteEjercicio()">
+                <!-- Columna izquierda: preparación y controles -->
+                <section class="card medir-izq">
+                    <div id="paso1" class="paso">
+                        <div class="paso-cabecera">
+                            <span class="paso-num">1</span>
+                            <h2 class="paso-titulo">Persona y ejercicio</h2>
+                            <button type="button" class="btn-link link-visitante" onclick="abrirModalVisitante()">
+                                + Visitante
+                            </button>
+                        </div>
+                        <select id="selectPacienteLive" class="form-control" aria-label="Persona"
+                            onchange="seleccionarPacienteEjercicio()">
                             <option value="">Cargando pacientes...</option>
                         </select>
-                        <button type="button" class="btn btn-secondary btn-sm btn-block" style="margin-top: 8px;"
-                            onclick="abrirModalVisitante()">+ Registrar Visitante (solo nombre)</button>
-                    </div>
-
-                    <div class="form-group">
-                        <label for="selectEjercicioLive" class="form-label">Ejercicio</label>
-                        <select id="selectEjercicioLive" class="form-control" onchange="seleccionarPacienteEjercicio()">
+                        <select id="selectEjercicioLive" class="form-control" aria-label="Ejercicio"
+                            onchange="seleccionarPacienteEjercicio()">
                             <option value="">Cargando ejercicios...</option>
                         </select>
-                        <span id="infoPatronLive" class="metric-helper-text">Seleccione un paciente para cargar su patrón.</span>
+                        <!-- Lo que mide cada nodo depende del ejercicio (tabla ejercicios en PostgreSQL) -->
+                        <div class="sensores-info">
+                            <span id="infoNodo1Live">Nodo 1: --</span>
+                            <span id="infoNodo2Live">Nodo 2: --</span>
+                            <span id="infoArticularLive">Ángulo entre nodos (cuaterniones): --</span>
+                            <span id="descEjercicioLive" class="hidden"></span>
+                        </div>
                     </div>
 
-                    <!-- Lo que mide cada nodo depende del ejercicio (tabla ejercicios en PostgreSQL) -->
-                    <div class="metric-highlight-box">
-                        <span class="form-label label-indigo">Qué mide cada nodo en este ejercicio</span>
-                        <span id="infoNodo1Live" class="metric-helper-text">Nodo 1: --</span>
-                        <span id="infoNodo2Live" class="metric-helper-text">Nodo 2: --</span>
-                        <span id="infoArticularLive" class="metric-helper-text">Ángulo entre nodos (cuaterniones): --</span>
-                        <span id="descEjercicioLive" class="metric-helper-text"></span>
-                    </div>
+                    <!-- Controles juntos, en el orden en que se usan -->
+                    <div class="controles">
+                        <div id="paso2" class="control-fila">
+                            <span class="paso-num">2</span>
+                            <button id="btnControlSerie" class="btn btn-emerald" onclick="toggleSerieReal()">
+                                Iniciar Serie
+                            </button>
+                        </div>
+                        <div id="paso3" class="control-fila">
+                            <span class="paso-num">3</span>
+                            <button class="btn btn-secondary btn-block" onclick="ejecutarZeroing()"
+                                title="Con la persona quieta en posición inicial durante 2 segundos">
+                                Calibrar Sensores (2 s)
+                            </button>
+                        </div>
+                        <div id="paso4" class="control-fila">
+                            <span class="paso-num">4</span>
+                            <button id="btnGrabarPatron" class="btn btn-secondary btn-block" onclick="grabarPatron()">
+                                Grabar Repetición Patrón
+                            </button>
+                        </div>
 
-                    <div class="form-group">
-                        <label for="inputTolerancia" class="form-label">Tolerancia Angular Configurable
-                            (&plusmn;&deg;)</label>
-                        <div class="range-row">
+                        <div class="tolerancia-fila">
+                            <label for="inputTolerancia" class="form-label">Tolerancia</label>
                             <input type="range" id="inputTolerancia" min="5" max="25" value="10"
                                 oninput="actualizarEtiquetaTolerancia(this.value)">
                             <span id="lblTol" class="range-value">10°</span>
                         </div>
-                    </div>
-
-                    <div class="card-actions-vertical">
-                        <button class="btn btn-emerald btn-block" onclick="ejecutarZeroing()">
-                            Calibrar Sensores (Zeroing 2s)
-                        </button>
-                        <button id="btnGrabarPatron" class="btn btn-secondary btn-block" onclick="grabarPatron()">
-                            Grabar Repetición Patrón
-                        </button>
+                        <span id="infoPatronLive" class="info-patron">Seleccione una persona para cargar su patrón.</span>
                     </div>
                 </section>
 
-                <!-- Columna Derecha: Telemetría y Alerta Inmediata -->
-                <section class="card card-telemetry">
-                    <div class="card-header header-flex">
-                        <div>
-                            <h2 class="card-title">Telemetría Angular en Tiempo Real</h2>
-                            <span id="labelMetricaActiva" class="subtitle-indigo">Evaluando: ángulo principal (Nodo 1)</span>
-                        </div>
-                        <div class="chart-legend">
-                            <span class="legend-item"><span class="legend-dot bg-emerald"></span> Ángulo Medido</span>
-                            <span class="legend-item"><span class="legend-dot bg-slate"></span> Patrón Referencia</span>
-                        </div>
-                    </div>
-
-                    <div class="chart-wrapper-live">
-                        <canvas id="telemetryChart"></canvas>
-                    </div>
-
-                    <div id="alertBanner" class="alert-banner alert-ok">
-                        <div class="alert-info">
-                            <div id="alertIcon" class="alert-indicator indicator-ok"></div>
-                            <div>
-                                <p id="alertTitle" class="alert-title">Postura Correcta</p>
-                                <p id="alertSub" class="alert-subtitle">Desviación dentro del margen permitido.</p>
+                <!-- Columna derecha -->
+                <div class="medir-der">
+                    <div class="fila-vivo">
+                        <section class="card card-telemetry">
+                            <div class="card-header header-flex">
+                                <div>
+                                    <h2 class="card-title">Ángulo en tiempo real</h2>
+                                    <span id="labelMetricaActiva" class="subtitle-indigo">Evaluando: ángulo principal (Nodo 1)</span>
+                                </div>
+                                <div class="chart-legend">
+                                    <span class="legend-item"><span class="legend-dot bg-emerald"></span> Medido</span>
+                                    <span class="legend-item"><span class="legend-dot bg-slate"></span> Patrón</span>
+                                </div>
                             </div>
-                        </div>
-                        <div class="alert-readout">
-                            <span id="txtAnguloActual" class="angle-value value-ok">0.0°</span>
-                            <span id="txtLabelUnidad" class="angle-unit">ÁNGULO ARTICULAR</span>
-                        </div>
+
+                            <div class="chart-wrapper-live">
+                                <canvas id="telemetryChart"></canvas>
+                            </div>
+
+                            <div id="alertBanner" class="alert-banner alert-ok">
+                                <div class="alert-info">
+                                    <div id="alertIcon" class="alert-indicator indicator-ok"></div>
+                                    <div>
+                                        <p id="alertTitle" class="alert-title">Postura Correcta</p>
+                                        <p id="alertSub" class="alert-subtitle">Desviación dentro del margen permitido.</p>
+                                    </div>
+                                </div>
+                                <div class="alert-readout">
+                                    <span id="txtAnguloActual" class="angle-value value-ok">0.0°</span>
+                                    <span id="txtLabelUnidad" class="angle-unit">ÁNGULO ARTICULAR</span>
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- Figura según el ejercicio (el canvas se dibuja a 300x320 y se muestra chico) -->
+                        <section class="card figura-card">
+                            <h4 id="tituloVisual" class="figura-titulo">Orientación de los Segmentos</h4>
+                            <canvas id="avatarCanvas" width="300" height="320" class="figura-canvas"></canvas>
+                            <p class="figura-leyenda">
+                                <span style="color: #64748b;">■ Patrón</span>
+                                <span style="color: #10b981;">■ Correcto</span>
+                                <span style="color: #ef4444;">■ Desviación</span>
+                            </p>
+                        </section>
                     </div>
-                </section>
+
+                    <div class="fila-inferior">
+                        <!-- Alertas de la serie -->
+                        <section class="card card-compacta">
+                            <div class="card-header header-flex">
+                                <div class="title-with-badge">
+                                    <h2 class="card-title-sm">Alertas de la serie</h2>
+                                    <span id="badgeAlertCount" class="badge badge-neutral">0 Registros</span>
+                                </div>
+                                <button class="btn-link" onclick="limpiarLogAlertas()">Limpiar</button>
+                            </div>
+                            <div id="logAlertasContainer" class="log-container">
+                                <div id="logPlaceholder" class="log-placeholder">
+                                    Sin alertas. Aquí aparece cada repetición que sale del patrón.
+                                </div>
+                            </div>
+                        </section>
+
+                        <!-- Estado real de los sensores (RF3 / RNF6) -->
+                        <section class="card card-compacta">
+                            <div class="card-header">
+                                <h2 class="card-title-sm">Sensores</h2>
+                            </div>
+                            <div class="nodes-grid nodos-compactos">
+                                <div id="nodoCard1" class="node-card">
+                                    <div class="node-header">
+                                        <span id="nodoTitulo1" class="node-title">Nodo 1</span>
+                                        <span id="nodoBadge1" class="badge badge-neutral">OFFLINE</span>
+                                    </div>
+                                    <div class="node-stats">
+                                        <div class="stat-row"><span>IP:</span> <strong id="nodoIp1">Sin conexión</strong></div>
+                                        <div class="stat-row"><span>Ángulo:</span> <strong id="nodoAng1" class="text-emerald">0.0°</strong></div>
+                                        <div class="stat-row"><span>UDP:</span> <strong id="nodoFreq1">0 Hz (Esperando)</strong></div>
+                                    </div>
+                                </div>
+                                <div id="nodoCard2" class="node-card">
+                                    <div class="node-header">
+                                        <span id="nodoTitulo2" class="node-title">Nodo 2</span>
+                                        <span id="nodoBadge2" class="badge badge-neutral">OFFLINE</span>
+                                    </div>
+                                    <div class="node-stats">
+                                        <div class="stat-row"><span>IP:</span> <strong id="nodoIp2">Sin conexión</strong></div>
+                                        <div class="stat-row"><span>Ángulo:</span> <strong id="nodoAng2" class="text-emerald">0.0°</strong></div>
+                                        <div class="stat-row"><span>UDP:</span> <strong id="nodoFreq2">0 Hz (Esperando)</strong></div>
+                                    </div>
+                                </div>
+                            </div>
+                            <!-- Lo muestra el servidor cuando un nodo deja de transmitir (RNF6) -->
+                            <div id="reconexionNotice" class="reconnect-banner hidden">
+                                <div class="reconnect-info">
+                                    <span class="status-dot dot-warning-ping"></span>
+                                    <span><strong>Sensor desconectado:</strong> el servidor le reenvía la orden de
+                                        inicio cada 2 s hasta que vuelva.</span>
+                                </div>
+                            </div>
+                        </section>
+                    </div>
+                </div>
             </div>
-
-            <!-- Indicador de orientación de los 2 segmentos (independiente del ejercicio) -->
-            <div style="background: #0f172a; border-radius: 12px; padding: 12px; text-align: center;">
-                <h4 id="tituloVisual" style="color: #e2e8f0; margin: 0 0 8px 0; font-size: 14px;">
-                    Orientación de los Segmentos
-                </h4>
-                <canvas id="avatarCanvas" width="300" height="320"
-                    style="background: #1e293b; border-radius: 8px;"></canvas>
-                <p style="color: #94a3b8; font-size: 12px; margin: 6px 0 0 0;">
-                    <span style="color: #64748b;">■ Patrón Ideal</span> &nbsp;|&nbsp;
-                    <span style="color: #10b981;">■ Ejecución Correcta</span> &nbsp;|&nbsp;
-                    <span style="color: #ef4444;">■ Desviación</span>
-                </p>
-            </div>
-
-            <!-- Historial de Alertas y Eventos en Vivo -->
-            <section class="card">
-                <div class="card-header header-flex">
-                    <div class="title-with-badge">
-                        <h2 class="card-title-sm">Historial de Alertas &amp; Eventos en Vivo</h2>
-                        <span id="badgeAlertCount" class="badge badge-neutral">0 Registros</span>
-                    </div>
-                    <button class="btn-link" onclick="limpiarLogAlertas()">Limpiar Historial</button>
-                </div>
-
-                <div id="logAlertasContainer" class="log-container">
-                    <div id="logPlaceholder" class="log-placeholder">
-                        Sin alertas detectadas. Active la simulación o conecte el servidor para registrar desviaciones
-                        biomecánicas en tiempo real.
-                    </div>
-                </div>
-            </section>
-
-            <!-- Panel de Monitoreo Multinodo y Red (RF3, RNF2, RNF5, RNF6) -->
-            <section class="card">
-                <div class="card-header header-flex">
-                    <div>
-                        <h2 class="card-title-sm">Estado de Red Local &amp; Nodos IoT (RF3 / RNF6)</h2>
-                        <p class="card-subtitle">Monitoreo en tiempo real a 100 Hz vía UDP sobre WLAN privada</p>
-                    </div>
-                    <button class="btn btn-secondary btn-sm" onclick="simularDesconexionNodo()">
-                        Simular Desconexión (RNF6)
-                    </button>
-                </div>
-
-                <div class="nodes-grid">
-                    <div id="nodoCard1" class="node-card">
-                        <div class="node-header">
-                            <div>
-                                <span id="nodoTitulo1" class="node-title">Nodo 1</span>
-                                <span class="node-meta">ESP32-C3 Super Mini + MPU6050</span>
-                            </div>
-                            <span id="nodoBadge1" class="badge badge-neutral">OFFLINE</span>
-                        </div>
-                        <div class="node-stats">
-                            <div class="stat-row"><span>Dirección IP:</span> <strong id="nodoIp1">Sin conexión</strong></div>
-                            <div class="stat-row"><span>Ángulo Nodo 1:</span> <strong id="nodoAng1" class="text-emerald">0.0°</strong></div>
-                            <div class="stat-row"><span>Frecuencia UDP:</span> <strong id="nodoFreq1">0 Hz (Esperando)</strong></div>
-                        </div>
-                    </div>
-
-                    <div id="nodoCard2" class="node-card">
-                        <div class="node-header">
-                            <div>
-                                <span id="nodoTitulo2" class="node-title">Nodo 2</span>
-                                <span class="node-meta">ESP32-C3 Super Mini + MPU6050</span>
-                            </div>
-                            <span id="nodoBadge2" class="badge badge-neutral">OFFLINE</span>
-                        </div>
-                        <div class="node-stats">
-                            <div class="stat-row"><span>Dirección IP:</span> <strong id="nodoIp2">Sin conexión</strong></div>
-                            <div class="stat-row"><span>Ángulo Nodo 2:</span> <strong id="nodoAng2" class="text-emerald">0.0°</strong></div>
-                            <div class="stat-row"><span>Frecuencia UDP:</span> <strong id="nodoFreq2">0 Hz (Esperando)</strong></div>
-                        </div>
-                    </div>
-                </div>
-
-                <div id="reconexionNotice" class="reconnect-banner hidden">
-                    <div class="reconnect-info">
-                        <span class="status-dot dot-warning-ping"></span>
-                        <span><strong>Notificación RNF6:</strong> Nodo 2 desconectado por timeout de paquetes (&gt; 1
-                            s). Servidor esperando reconexión automática...</span>
-                    </div>
-                    <button class="btn-link text-amber" onclick="restaurarNodo()">Simular Reconexión</button>
-                </div>
-            </section>
         </div>
 
         <!-- =================================================================
-             VISTA 2: ANÁLISIS POST-SERIE (RF6, RF7, EXPORTACIÓN)
+             PESTAÑA "3. RESULTADOS" (RF6, RF7, EXPORTACIÓN)
              ================================================================= -->
         <div id="tabPostSerie" class="tab-view hidden">
             <section class="card">
                 <div class="card-header header-flex">
                     <div>
-                        <h2 class="card-title">Análisis Clínico Post-Serie</h2>
-                        <p id="postSerieSubtitulo" class="card-subtitle">Aún no hay una serie cargada. Termine una serie o abra una desde el Historial del paciente.</p>
+                        <h2 class="card-title">Resultados de la serie</h2>
+                        <p id="postSerieSubtitulo" class="card-subtitle">Aún no hay una serie cargada. Termine una serie o abra una desde el historial de una persona (pestaña 1. Personas).</p>
                     </div>
                     <div class="button-group">
                         <button class="btn btn-secondary btn-sm" onclick="exportarCSV()">
                             Exportar CSV
                         </button>
                         <button class="btn btn-emerald btn-sm" onclick="abrirModalReporte()">
-                            Ficha Clínica PDF / Imprimir
+                            Informe PDF / Imprimir
                         </button>
                     </div>
                 </div>
@@ -250,9 +245,8 @@
                 <div class="tut-panel">
                     <div class="card-header header-flex">
                         <div>
-                            <h3 class="card-title-sm">Evolución del Tiempo Bajo Tensión (TUT) e Índice de Fatiga</h3>
-                            <p class="card-subtitle">Cuantificación del alargamiento del tiempo por repetición como
-                                indicador biomecánico de fatiga</p>
+                            <h3 class="card-title-sm">Tiempo bajo tensión (TUT) y fatiga</h3>
+                            <p class="card-subtitle">Si cada repetición tarda más que la anterior, es señal de fatiga</p>
                         </div>
                         <span id="badgeFatiga" class="badge badge-neutral">
                             Índice de Fatiga: <strong>--</strong>
@@ -282,14 +276,13 @@
         </div>
 
         <!-- =================================================================
-             VISTA 3: GESTIÓN DE PACIENTES Y PATRONES (RF4, RF8)
+             PESTAÑA "1. PERSONAS" (RF4, RF8)
              ================================================================= -->
         <div id="tabPacientes" class="tab-view hidden">
             <section class="card header-flex">
                 <div>
-                    <h2 class="card-title">Registro de Pacientes y Patrones de Movimiento</h2>
-                    <p class="card-subtitle">Persistencia en PostgreSQL de usuarios, tolerancias y curvas de referencia
-                        (RF8)</p>
+                    <h2 class="card-title">Personas registradas</h2>
+                    <p class="card-subtitle">Pacientes y visitantes, con su patrón de movimiento por ejercicio</p>
                 </div>
                 <div class="button-group">
                     <button class="btn btn-secondary btn-sm" onclick="abrirModalVisitante()">+ Visitante</button>
@@ -304,7 +297,7 @@
                             <th>RUT</th>
                             <th>Nombre / Datos</th>
                             <th>Ejercicio del Patrón</th>
-                            <th>Patrón Grabado (RF4)</th>
+                            <th>Patrón Grabado</th>
                             <th>Acciones</th>
                         </tr>
                     </thead>
@@ -314,11 +307,17 @@
                 </table>
             </section>
 
+        </div>
+
+        <!-- =================================================================
+             PESTAÑA "EJERCICIOS" (CRUD - RF8)
+             ================================================================= -->
+        <div id="tabEjercicios" class="tab-view hidden">
             <!-- Ejercicios (CRUD - RF8): qué mide cada nodo en cada ejercicio -->
             <section class="card header-flex">
                 <div>
-                    <h2 class="card-title">Catálogo de Ejercicios</h2>
-                    <p class="card-subtitle">Cada ejercicio define qué segmento mide cada nodo y dónde se coloca (RF8)</p>
+                    <h2 class="card-title">Ejercicios</h2>
+                    <p class="card-subtitle">Cada ejercicio define dónde va cada sensor y qué ángulo se evalúa</p>
                 </div>
                 <button class="btn btn-emerald btn-sm" onclick="abrirModalEjercicio()">+ Agregar Ejercicio</button>
             </section>
@@ -342,37 +341,43 @@
         </div>
 
         <!-- =================================================================
-             VISTA 4: MANUAL DE USO (Sección 21 del Informe)
+             PESTAÑA "AYUDA" (Manual de uso, Sección 21 del Informe)
              ================================================================= -->
         <div id="tabManual" class="tab-view hidden">
             <section class="card">
                 <div class="card-header">
-                    <h2 class="card-title text-emerald">Instrucciones de Operación del Producto (Guía de Usuario)</h2>
+                    <h2 class="card-title text-emerald">Cómo usar BeepMotion</h2>
                 </div>
                 <div class="manual-steps">
                     <div class="manual-step">
-                        <h3>Paso 1: Encendido e Instalación Física</h3>
-                        <p>Encienda los 2 nodos sensores con las baterías LiPo. Elija el paciente y el ejercicio en
-                            Monitoreo en Vivo: el panel indica qué segmento mide cada nodo. Ajuste cada nodo en ese
-                            segmento con las bandas elásticas.</p>
+                        <h3>Antes de empezar</h3>
+                        <p>Encienda el hotspot del notebook y los 2 sensores. En <strong>Estado de los sensores</strong>
+                            (pestaña 2. Medir, abajo a la derecha) deben aparecer conectados.</p>
                     </div>
                     <div class="manual-step">
-                        <h3>Paso 2: Calibración de Zeroing</h3>
-                        <p>Indique al paciente que permanezca inmóvil en posición anatómica neutra durante 2 segundos y
-                            presione el botón <span class="badge badge-online">Calibrar Sensores</span> para eliminar el
-                            sesgo estático de los sensores MPU6050.</p>
+                        <h3>1. Persona y ejercicio</h3>
+                        <p>Elija a la persona (o registre un visitante solo con su nombre) y el ejercicio. El panel indica
+                            dónde va cada sensor: colóquelos con las bandas elásticas.</p>
                     </div>
                     <div class="manual-step">
-                        <h3>Paso 3: Patrón y Umbral</h3>
-                        <p>Presione "Grabar Repetición Patrón" y pida al paciente una repetición correcta. Luego ajuste
-                            el umbral de tolerancia angular con la barra deslizante según el criterio clínico. El patrón
-                            queda guardado para ese paciente y ese ejercicio.</p>
+                        <h3>2. Iniciar serie</h3>
+                        <p>Botón 2: despierta los sensores para que empiecen a transmitir a 100 Hz. El mismo botón detiene y guarda la serie.</p>
                     </div>
                     <div class="manual-step">
-                        <h3>Paso 4: Ejecución y Alerta Sonora</h3>
-                        <p>Presione "Iniciar Serie". El sistema emitirá una alerta sonora de 880 Hz (&lt; 200 ms) si el
-                            ángulo se sale de la tolerancia del patrón. Al presionar "Detener Serie", cada repetición queda
-                            en "Análisis Post-Serie" y en el historial del paciente.</p>
+                        <h3>3. Calibrar</h3>
+                        <p>Con la persona quieta en posición inicial, presione <span class="badge badge-online">Calibrar
+                            Sensores</span>. Esa postura pasa a ser 0°. Si hubo movimiento, el sistema pide repetir.</p>
+                    </div>
+                    <div class="manual-step">
+                        <h3>4. Patrón y tolerancia</h3>
+                        <p>Si la persona no tiene patrón para ese ejercicio, presione "Grabar Repetición Patrón" y pídale
+                            una repetición correcta. Ajuste la tolerancia con la barra.</p>
+                    </div>
+                    <div class="manual-step">
+                        <h3>5. Repeticiones y resultados</h3>
+                        <p>Suena una alerta si una repetición se pasa del rango, queda incompleta o el tronco se inclina
+                            de más. Presione "Detener Serie": cada repetición queda guardada en <strong>3. Resultados</strong>
+                            y en el historial de la persona.</p>
                     </div>
                 </div>
             </section>
@@ -596,7 +601,7 @@
     </div>
 
     <!-- Lógica de la aplicación y cliente WebSocket/REST -->
-    <script src="./js/script.js"></script>
+    <script src="./js/script.js?v=4"></script>
 </body>
 
 </html>
