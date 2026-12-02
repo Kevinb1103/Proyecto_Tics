@@ -12,14 +12,22 @@ Solo usa la librería estándar de Python: no hay que instalar nada.
 
 ## Cómo usarlo
 
-1. Enciende el servidor como siempre: `bash backend/iniciar.sh` (Windows: `backend/iniciar.bat`).
-2. En otra terminal, desde la raíz del repo:
+1. **Cierra cualquier `servidor.py` que tengas abierto** (Ctrl+C en su terminal).
+2. En una terminal, dentro de la carpeta `Proyecto_Tics`:
    ```bash
-   python3 simulador/simulador.py
+   bash simulador/iniciar_simulador.sh
    ```
-3. Abre **http://127.0.0.1:8010** (simulador) y **http://127.0.0.1:8001** (página normal) lado a lado.
-4. En la página normal: elige paciente y ejercicio, pulsa **Iniciar Serie** (los nodos simulados
-   pasan a TRANSMITIENDO), **calibra con el monito de pie (0°)** y graba el patrón moviendo el monito.
+   Eso inicia el servidor y el simulador, y abre las dos páginas:
+   - http://127.0.0.1:8010 → simulador (el monito que mueves)
+   - http://127.0.0.1:8001 → página normal de BeepMotion
+3. En el simulador, sigue el recuadro **"Pasos para usarlo"**: cada paso se pone verde solo
+   y, si algo falla, te dice en rojo qué hacer.
+4. En la página normal: **Iniciar Serie** (los nodos simulados pasan a TRANSMITIENDO),
+   **Calibrar** con el monito de pie (0°) y **Grabar patrón** moviendo el monito.
+5. Para apagar todo: Ctrl+C en la terminal del paso 2.
+
+Si prefieres abrir cada cosa por separado: `bash backend/iniciar.sh` en una terminal y
+`python3 simulador/simulador.py` en otra.
 
 > **Windows con el Hotspot encendido:** `servidor.py` escucha en `192.168.137.1`, así que el
 > simulador tiene que mandar ahí: `set BEEP_UDP_IP=192.168.137.1` antes de `python simulador\simulador.py`.

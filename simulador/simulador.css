@@ -132,6 +132,24 @@ input[type="range"] { accent-color: var(--emerald); width: 100%; }
 .nodo input { accent-color: var(--emerald); width: 16px; height: 16px; }
 .nodo small { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .nodo input { vertical-align: -3px; }
+
+.pasos { list-style: none; display: flex; flex-direction: column; gap: 0.45rem; }
+.pasos li { display: flex; gap: 0.6rem; align-items: flex-start; font-size: 0.875rem; }
+.pasos .icono {
+    flex: 0 0 22px; height: 22px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 0.75rem; font-weight: 700;
+    background: #334155; color: var(--text-secondary);
+}
+.pasos p { color: var(--text-secondary); font-size: 0.8rem; margin-top: 0.1rem; }
+.pasos p:empty { display: none; }
+.pasos p code { color: var(--text-primary); background: var(--bg-body); padding: 0 0.3rem; border-radius: 4px; }
+.pasos li.ok .icono { background: rgba(6, 78, 59, 0.9); color: #6ee7b7; }
+.pasos li.ok b { color: #6ee7b7; }
+.pasos li.actual .icono { background: var(--indigo); color: #fff; }
+.pasos li.error .icono { background: #b91c1c; color: #fff; }
+.pasos li.error p { color: #fca5a5; }
+.pasos li.pendiente { opacity: 0.45; }
 .estado-nodo { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.02em; color: var(--text-secondary); }
 .estado-nodo.tx { color: #6ee7b7; }
 .estado-nodo.standby { color: var(--amber); }

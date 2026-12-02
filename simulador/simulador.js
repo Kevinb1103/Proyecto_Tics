@@ -40,7 +40,10 @@ const sim = {
     siempre: false,
     arrastrando: null,          // "n1" | "n2" | null
     // Lo que calcula el servidor
-    srv: { conectado: false, n1: null, n2: null, online1: false, online2: false, ultimo: 0, hayError: false },
+    srv: { conectado: false, n1: null, n2: null, online1: false, online2: false, ultimo: 0, hayError: false,
+           estado1: null, estado2: null, serieDesde: null },
+    simOk: false,               // simulador.py responde
+    movido: false,              // el usuario ya movió el monito
     // Movimiento personalizado
     grabando: false,
     muestrasGrabacion: [],
@@ -316,6 +319,7 @@ lienzo.addEventListener("pointerdown", (e) => {
     if (Math.min(d1, d2) > 40) return;
     detenerReproduccion();
     sim.arrastrando = d1 <= d2 ? "n1" : "n2";
+    sim.movido = true;
     lienzo.classList.add("arrastrando");
     lienzo.setPointerCapture(e.pointerId);
     moverManija(sim.arrastrando, p);
@@ -336,7 +340,7 @@ lienzo.addEventListener("pointercancel", soltar);
  * SLIDERS Y EJERCICIO
  * ========================================================================== */
 
-$("sliderN1").addEventListener("input", (e) => { detenerReproduccion(); sim.n1 = parseFloat(e.target.value); });
+$("sliderN1").addEventListener("input", (e) => { detenerReproduccion(); sim.movido = true; sim.n1 = parseFloat(e.target.value); });
 $("sliderN2").addEventListener("input", (e) => { detenerReproduccion(); sim.n2 = parseFloat(e.target.value); });
 $("btnPosturaInicial").addEventListener("click", () => { detenerReproduccion(); sim.n1 = 0; sim.n2 = 0; });
 
@@ -397,11 +401,13 @@ async function enviarEstado() {
         }
         $("txtComando").innerText = d.ultimo_comando ? `${d.ultimo_comando} (hace ${Math.round(d.hace_s)} s)` : "ninguno todavía";
         const transmite = d.transmitiendo["1"] || d.transmitiendo["2"];
+        sim.simOk = true;
         ponerBadge("badgeSim", d.error_udp ? "Error UDP" : transmite ? "Enviando a 100 Hz" : "En standby",
             d.error_udp ? "rojo" : transmite ? "verde" : "gris");
         $("txtErrorUdp").classList.toggle("hidden", !d.error_udp);
         if (d.error_udp) $("txtErrorUdp").innerText = `No se pudo enviar: ${d.error_udp}`;
     } catch (err) {
+        sim.simOk = false;
         ponerBadge("badgeSim", "Sin conexión con simulador.py", "rojo");
     } finally {
         enviando = false;
@@ -435,6 +441,8 @@ function conectarServidor() {
     };
     ws.onclose = () => {
         sim.srv.conectado = false;
+        sim.srv.estado1 = sim.srv.estado2 = null;
+        sim.srv.serieDesde = null;
         ponerBadge("badgeWs", "Desconectado (¿está corriendo servidor.py?)", "gris");
         setTimeout(conectarServidor, 2000);
     };
@@ -443,6 +451,8 @@ function conectarServidor() {
         let d;
         try { d = JSON.parse(evento.data); } catch { return; }
         if (d.nodos) actualizarNodosServidor(d.nodos);
+        if (d.tipo === "sesion_iniciada") sim.srv.serieDesde = performance.now();
+        if (d.tipo === "sesion_cerrada") sim.srv.serieDesde = null;
         if (typeof d.angulo_nodo1 !== "number") return;   // mensajes de calibración, sesión, etc.
 
         sim.srv.n1 = d.angulo_nodo1;
@@ -465,6 +475,7 @@ function actualizarNodosServidor(nodos) {
     for (const n of ["1", "2"]) {
         if (!nodos[n]) continue;
         sim.srv[`online${n}`] = !!nodos[n].online;
+        sim.srv[`estado${n}`] = nodos[n].estado;
         $(`srvEstado${n}`).innerText = nodos[n].estado;
         if (!nodos[n].online) $(`srvN${n}`).innerText = "--";
     }
@@ -516,6 +527,7 @@ function iniciarReproduccion() {
     if (!sim.movimiento) return;
     if (sim.grabando) terminarGrabacion();
     sim.reproduciendo = true;
+    sim.movido = true;
     sim.inicioReproduccion = performance.now();
     $("btnDetener").disabled = false;
 }
@@ -615,12 +627,66 @@ $("btnGenerar").addEventListener("click", () => {
 });
 
 /* ============================================================================
+ * GUÍA PASO A PASO: revisa en vivo cada parte de la cadena y dice qué hacer
+ * ========================================================================== */
+
+const PAGINA_NORMAL = `http://${location.hostname || "127.0.0.1"}:8001`;
+const CMD = "<code>bash simulador/iniciar_simulador.sh</code>";
+
+function evaluarPasos() {
+    const encendidos = [1, 2].filter((n) => sim[`encendido${n}`]);
+    const vistos = encendidos.filter((n) => sim.srv[`estado${n}`] && sim.srv[`estado${n}`] !== "OFFLINE");
+    const transmite = sim.tx1 || sim.tx2;
+    const srvReciente = sim.srv.conectado && performance.now() - sim.srv.ultimo < 1000;
+    const serieSinStart = sim.srv.serieDesde !== null && performance.now() - sim.srv.serieDesde > 2000;
+
+    return [
+        location.protocol === "file:"
+            ? { ok: false, error: true, texto: `Abriste el archivo directo. Abre <b>http://127.0.0.1:8010</b> en el navegador (después de ejecutar ${CMD}).` }
+            : { ok: sim.simOk, error: true, texto: `simulador.py no responde. En una terminal, en la carpeta Proyecto_Tics, ejecuta ${CMD}.` },
+        { ok: sim.srv.conectado, error: true, texto: `servidor.py no está corriendo. Cierra todo y ejecuta ${CMD} (inicia el servidor y el simulador juntos).` },
+        encendidos.length === 0
+            ? { ok: false, error: true, texto: "Los dos nodos están apagados: marca <b>Nodo 1 encendido</b> abajo." }
+            : { ok: vistos.length === encendidos.length, error: false, texto: "Los nodos se presentan solos al conectarse. Si no aparece en unos segundos, recarga esta página (F5)." },
+        serieSinStart && !transmite
+            ? { ok: false, error: true, texto: "El servidor inició la serie pero los nodos no recibieron START: el servidor abierto es la <b>versión antigua</b>. Ciérralo con Ctrl+C y ejecuta " + CMD + "." }
+            : { ok: transmite, error: false, texto: `En la <a href="${PAGINA_NORMAL}" target="_blank">página normal (puerto 8001)</a> pulsa <b>Iniciar Serie</b>. Los nodos pasan de STANDBY a TRANSMITIENDO.` },
+        { ok: srvReciente && sim.movido, error: false,
+          texto: "Arrastra los círculos azules del monito (o usa los sliders). El monito celeste es lo que calcula el servidor: debe seguir al verde. Después, en la página normal: <b>Calibrar</b> con el monito de pie y <b>Grabar patrón</b>." }
+    ];
+}
+
+const pasosMostrados = [];
+function actualizarPasos() {
+    const pasos = evaluarPasos();
+    let primeroPendiente = pasos.findIndex((p) => !p.ok);
+    pasos.forEach((p, i) => {
+        let clase, icono, texto = "";
+        if (p.ok && (primeroPendiente === -1 || i < primeroPendiente)) {
+            clase = "ok"; icono = "✓";
+        } else if (i === primeroPendiente) {
+            clase = p.error ? "error" : "actual"; icono = p.error ? "!" : String(i + 1); texto = p.texto;
+        } else {
+            clase = "pendiente"; icono = String(i + 1);
+        }
+        const clave = `${clase}|${texto}`;
+        if (pasosMostrados[i] === clave) return;   // solo tocamos el HTML si cambió (así los links se pueden clickear)
+        pasosMostrados[i] = clave;
+        const li = $(`paso${i + 1}`);
+        li.className = clase;
+        li.querySelector(".icono").innerText = icono;
+        li.querySelector("p").innerHTML = texto;
+    });
+}
+
+/* ============================================================================
  * BUCLE PRINCIPAL
  * ========================================================================== */
 
 function cuadro() {
     avanzarReproduccion();
     actualizarControles();
+    actualizarPasos();
     dibujar();
     requestAnimationFrame(cuadro);
 }
