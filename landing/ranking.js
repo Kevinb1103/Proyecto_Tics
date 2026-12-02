@@ -4,11 +4,15 @@ const rankingList = document.getElementById("rankingList");
 const rankingStatus = document.getElementById("rankingStatus");
 const btnRefresh = document.getElementById("btnRefreshRanking");
 
+// Supabase guarda la hora en UTC y la entrega sin zona horaria ("2026-12-02T04:10:00").
+// Si no trae zona, se interpreta como UTC y se muestra siempre en hora de Chile.
 function formatearFecha(isoString) {
   if (!isoString) return "";
-  const fecha = new Date(isoString);
+  const conZona = /[zZ]|[+-]\d{2}:?\d{2}$/.test(isoString) ? isoString : `${isoString}Z`;
+  const fecha = new Date(conZona);
   if (Number.isNaN(fecha.getTime())) return "";
   return fecha.toLocaleString("es-CL", {
+    timeZone: "America/Santiago",
     day: "2-digit",
     month: "short",
     hour: "2-digit",
@@ -98,6 +102,7 @@ async function cargarRanking() {
     renderizarRanking(datos);
 
     const ahora = new Date().toLocaleTimeString("es-CL", {
+      timeZone: "America/Santiago",
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit"
