@@ -1,21 +1,23 @@
 /* ==========================================================
-   Landing — Sistema IoT de monitoreo biomecánico
+   Landing — BeepMotion
+   Colores del logo: negro, blanco y verde (--accent).
    Cambia --accent para recolorear toda la página.
    ========================================================== */
 
 :root {
-  --accent: #FF8A3D;
-  --bg: #0D1014;
-  --bg-alt: #11151A;
-  --surface: #151A21;
-  --surface-featured: #1B222B;
-  --border: #232A33;
-  --border-strong: #3A4450;
-  --text: #C9D1DB;
-  --text-muted: #AAB4C2;
+  --accent: #4EE468;          /* verde de la onda del logo */
+  --bg: #050505;              /* negro del logo */
+  --bg-alt: #0B0B0B;
+  --surface: #111111;
+  --surface-featured: #181818;
+  --border: #242424;
+  --border-strong: #3A3A3A;
+  --text: #D4D4D4;
+  --text-muted: #A3A3A3;
   --text-strong: #FFFFFF;
-  --text-soft: #E6EAF0;
-  --on-accent: #14100C;
+  --text-soft: #EDEDED;
+  --on-accent: #04130A;
+  --alerta: #F05252;          /* solo para marcar alertas en el gráfico */
 
   --font-body: "Inter", system-ui, sans-serif;
   --font-display: "Space Grotesk", "Inter", sans-serif;
@@ -357,7 +359,7 @@ figure {
 }
 
 .swatch--pattern {
-  border-top: 2px dashed #9CC5FF;
+  border-top: 2px dashed #E5E5E5;
 }
 
 .swatch--live {
@@ -366,16 +368,16 @@ figure {
 
 /* Colores del gráfico SVG */
 .chart .grid-line {
-  stroke: #2A323C;
+  stroke: #262626;
 }
 
 .chart .pattern-band {
-  stroke: #7FB4FF;
-  stroke-opacity: 0.16;
+  stroke: #FFFFFF;
+  stroke-opacity: 0.10;
 }
 
 .chart .pattern-line {
-  stroke: #9CC5FF;
+  stroke: #E5E5E5;
 }
 
 .chart .live-line {
@@ -384,7 +386,7 @@ figure {
 
 .chart .alert-dot {
   fill: var(--bg);
-  stroke: var(--accent);
+  stroke: var(--alerta);
 }
 
 .chart text {
