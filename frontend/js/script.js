@@ -29,7 +29,6 @@ const BACKEND_CONFIG = {
 let websocketCliente = null;
 let simulacionActiva = false;
 let intervalSim = null;
-let pasoSimulacion = 0;
 let alertaActivaEnProgreso = false;
 let totalAlertasContador = 0;
 let chartPatronBase = null;
@@ -38,10 +37,20 @@ let chartPatronBase = null;
  * Simulación local (modo demo sin hardware). No depende de ningún ejercicio:
  * genera un ángulo principal que sube y baja alrededor de un patrón.
  */
-const SIMULACION = {
-    patron: (p) => 45 + 35 * Math.sin(p),
-    error: (p) => (Math.sin(p) > 0.75) ? 18 : 2
+/**
+ * Demo sin servidor: genera en el navegador un movimiento suave de repeticiones.
+ * No pasa por servidor.py ni guarda nada en la base de datos (para eso está el simulador
+ * de nodos, simulador/). Cada repetición dura 4 s; el ciclo muestra dos correctas,
+ * una con exceso de rango, una correcta y una incompleta.
+ */
+const DEMO = {
+    duracionRep: 4.0,                       // segundos por repetición
+    picoPatron: 80,                         // grados del patrón de referencia
+    picosReps: [80, 78, 97, 81, 55],        // grados que alcanza cada repetición del ciclo
+    proporcionNodo2: 0.3                    // el Nodo 2 se inclina 30% de lo que se mueve el Nodo 1
 };
+let tiempoDemo = 0;
+let ruidoDemo = 0;
 
 /* ============================================================================
  * 2. COMUNICACIÓN CON BACKEND (WEBSOCKET Y API REST FASTAPI)
@@ -411,26 +420,39 @@ function actualizarEstadoConexionUI(online, texto) {
 }
 
 function toggleSimulacion() {
-    simulacionActiva = !simulacionActiva;
     const btn = document.getElementById("btnSimular");
 
+    if (!simulacionActiva && serieRealActiva) {
+        alert("Detenga la serie real antes de usar la demo sin servidor.");
+        return;
+    }
+    simulacionActiva = !simulacionActiva;
+
     if (simulacionActiva) {
-        btn.innerText = "Detener Simulación";
+        btn.innerText = "Detener Demo";
         btn.className = "btn btn-amber";
-        actualizarEstadoConexionUI(true, "WLAN Activa (100 Hz UDP)");
+        actualizarEstadoConexionUI(true, "Modo demo: datos generados en el navegador (no se guardan)");
+        tiempoDemo = 0;
 
         intervalSim = setInterval(() => {
-            pasoSimulacion += 0.1;
-            const patron = SIMULACION.patron(pasoSimulacion);
-            const error = SIMULACION.error(pasoSimulacion);
-            const actual = patron + (Math.random() * error - 1);
-            actualizarTelemetriaEnVivo(actual, patron);
-        }, 100);
+            tiempoDemo += 0.05;
+            const nRep = Math.floor(tiempoDemo / DEMO.duracionRep);
+            const fase = (tiempoDemo % DEMO.duracionRep) / DEMO.duracionRep;   // 0 -> 1 en cada repetición
+            const forma = (1 - Math.cos(2 * Math.PI * fase)) / 2;              // sube y baja suave
+            const picoRep = DEMO.picosReps[nRep % DEMO.picosReps.length];
+
+            // Ruido pequeño y filtrado (como un sensor real ya filtrado): no hace temblar la figura
+            ruidoDemo = 0.9 * ruidoDemo + 0.1 * (Math.random() - 0.5) * 2;
+            const patron = DEMO.picoPatron * forma;
+            const actual = Math.max(0, picoRep * forma + ruidoDemo);
+            actualizarTelemetriaEnVivo(actual, patron, null, null, actual * DEMO.proporcionNodo2);
+        }, 50);
     } else {
         clearInterval(intervalSim);
-        btn.innerText = "Activar Simulación";
+        btn.innerText = "Demo sin Servidor";
         btn.className = "btn btn-indigo";
-        actualizarEstadoConexionUI(false, "Servidor Offline");
+        const conectado = websocketCliente && websocketCliente.readyState === WebSocket.OPEN;
+        actualizarEstadoConexionUI(conectado, conectado ? "Servidor Conectado (Standby 0 Hz)" : "Servidor Offline");
     }
 }
 
@@ -830,6 +852,43 @@ function manejarMensajeSesion(msg) {
 }
 
 /* ---------------------- CRUD de Pacientes (RF8) ---------------------- */
+
+/* ---------------------- Registro rápido de visitantes (Feria) ---------------------- */
+
+function abrirModalVisitante() {
+    document.getElementById("formVisitante").reset();
+    document.getElementById("modalVisitante").classList.remove("hidden");
+    setTimeout(() => document.getElementById("visitanteNombre").focus(), 50);
+}
+
+function cerrarModalVisitante() {
+    document.getElementById("modalVisitante").classList.add("hidden");
+}
+
+async function guardarVisitante(event) {
+    event.preventDefault();
+    if (serieRealActiva) {
+        alert("Detenga la serie actual antes de registrar a otra persona.");
+        return;
+    }
+    let visitante;
+    try {
+        visitante = await peticionConAviso("/visitantes", "POST", {
+            nombre: document.getElementById("visitanteNombre").value
+        });
+    } catch {
+        return;   // el modal queda abierto para reintentar
+    }
+    cerrarModalVisitante();
+    await cargarPacientes();
+
+    // Queda seleccionado en Monitoreo en Vivo, listo para grabar su patrón
+    document.getElementById("selectPacienteLive").value = String(visitante.id);
+    seleccionarPacienteEjercicio();
+    cambiarTab("tabLive");
+    document.getElementById("infoPatronLive").innerText =
+        `Visitante ${visitante.nombre} (${visitante.rut}) registrado. Inicie la serie, calibre y grabe su patrón.`;
+}
 
 function abrirModalPaciente(pacienteId = null) {
     const form = document.getElementById("formNuevoPaciente");

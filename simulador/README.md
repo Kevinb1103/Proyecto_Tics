@@ -29,9 +29,15 @@ Solo usa la librería estándar de Python: no hay que instalar nada.
 Si prefieres abrir cada cosa por separado: `bash backend/iniciar.sh` en una terminal y
 `python3 simulador/simulador.py` en otra.
 
-> **Windows con el Hotspot encendido:** `servidor.py` escucha en `192.168.137.1`, así que el
-> simulador tiene que mandar ahí: `set BEEP_UDP_IP=192.168.137.1` antes de `python simulador\simulador.py`.
-> Sin hotspot (`set BEEP_UDP_IP=127.0.0.1` en ambos) funciona igual que en Linux.
+### Windows (doble clic)
+
+Doble clic en **`simulador\iniciar_simulador.bat`**. Abre el servidor en otra ventana, el simulador
+en la actual y las dos páginas (8001 y 8010). Detecta solo si el Hotspot está encendido
+(`192.168.137.1`) y manda los paquetes a esa IP; si no, usa `127.0.0.1`. Para apagar: Ctrl+C en la
+ventana del simulador y cerrar la ventana "BeepMotion - Servidor".
+
+> **No usar al mismo tiempo que los nodos reales:** el simulador usa los mismos números de nodo (1 y 2)
+> y el servidor mezclaría los datos. Para comparar simulador vs. hardware, probar uno y después el otro.
 
 ## Qué se puede hacer en la página
 

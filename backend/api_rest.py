@@ -15,6 +15,7 @@ Rutas:
     DELETE /api/ejercicios/<id>                (solo si ningún patrón lo usa)
     GET    /api/pacientes
     POST   /api/pacientes
+    POST   /api/visitantes                    (body: {"nombre": "..."}; RUT automático VISITA-NNN)
     GET    /api/pacientes/<id>
     PUT    /api/pacientes/<id>
     DELETE /api/pacientes/<id>
@@ -157,6 +158,15 @@ def atender(metodo, partes, query, cuerpo):
         return 200, db.obtener_ranking_repeticiones(limite)
 
     # ---------------- Pacientes ----------------
+    # ---------------- Visitantes de la feria (registro rápido, solo nombre) ----------------
+    if partes == ["visitantes"] and metodo == "POST":
+        nombre = (cuerpo.get("nombre") or "").strip()
+        if not nombre:
+            raise ErrorPeticion(400, "Escriba el nombre del visitante")
+        if len(nombre) > 120:
+            raise ErrorPeticion(400, "El nombre es demasiado largo (máximo 120 caracteres)")
+        return 201, db.crear_visitante(nombre)
+
     if partes and partes[0] == "pacientes":
         if len(partes) == 1:
             if metodo == "GET":

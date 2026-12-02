@@ -37,8 +37,9 @@
             <button id="btnControlSerie" class="btn btn-emerald" onclick="toggleSerieReal()">
                 Iniciar Serie
             </button>
-            <button id="btnSimular" class="btn btn-indigo" onclick="toggleSimulacion()">
-                Activar Simulación
+            <button id="btnSimular" class="btn btn-indigo" onclick="toggleSimulacion()"
+                title="Animación en el navegador para mostrar la interfaz sin nodos ni servidor. No guarda datos.">
+                Demo sin Servidor
             </button>
         </div>
     </header>
@@ -63,6 +64,8 @@
                         <select id="selectPacienteLive" class="form-control" onchange="seleccionarPacienteEjercicio()">
                             <option value="">Cargando pacientes...</option>
                         </select>
+                        <button type="button" class="btn btn-secondary btn-sm btn-block" style="margin-top: 8px;"
+                            onclick="abrirModalVisitante()">+ Registrar Visitante (solo nombre)</button>
                     </div>
 
                     <div class="form-group">
@@ -288,7 +291,10 @@
                     <p class="card-subtitle">Persistencia en PostgreSQL de usuarios, tolerancias y curvas de referencia
                         (RF8)</p>
                 </div>
-                <button class="btn btn-emerald btn-sm" onclick="abrirModalPaciente()">+ Agregar Paciente</button>
+                <div class="button-group">
+                    <button class="btn btn-secondary btn-sm" onclick="abrirModalVisitante()">+ Visitante</button>
+                    <button class="btn btn-emerald btn-sm" onclick="abrirModalPaciente()">+ Agregar Paciente</button>
+                </div>
             </section>
 
             <section class="card table-card">
@@ -411,6 +417,29 @@
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" onclick="cerrarModalEjercicio()">Cancelar</button>
                     <button type="submit" class="btn btn-emerald">Guardar Ejercicio</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODAL: REGISTRO RÁPIDO DE VISITANTE (Feria) -->
+    <div id="modalVisitante" class="modal-overlay hidden">
+        <div class="modal-box">
+            <div class="card-header header-flex">
+                <h3 class="card-title text-emerald">Registrar Visitante</h3>
+                <button class="modal-close" onclick="cerrarModalVisitante()">&times;</button>
+            </div>
+            <p class="card-subtitle">Solo el nombre: se le asigna un identificador automático (VISITA-001, VISITA-002...)
+                y queda seleccionado para grabar su patrón. Aparece en el ranking con este nombre.</p>
+            <form id="formVisitante" onsubmit="guardarVisitante(event)">
+                <div class="form-group">
+                    <label for="visitanteNombre" class="form-label">Nombre o apodo</label>
+                    <input type="text" id="visitanteNombre" class="form-control" required maxlength="120"
+                        autocomplete="off" placeholder="Ej: Camila R.">
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" onclick="cerrarModalVisitante()">Cancelar</button>
+                    <button type="submit" class="btn btn-emerald">Registrar y Seleccionar</button>
                 </div>
             </form>
         </div>

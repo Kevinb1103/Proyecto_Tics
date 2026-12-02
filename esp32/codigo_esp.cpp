@@ -4,9 +4,15 @@
 #include <esp_sleep.h>
 
 // ================= CONFIGURACIÓN DEL NODO =================
-// Cambia este valor a 1 para el Nodo 1, y a 2 para el Nodo 2
-const uint8_t NODO_ID = X; 
+// ANTES DE FLASHEAR: deja 1 para el Nodo 1 y cambia a 2 para el Nodo 2.
+//   Nodo 1 = segmento que se mueve (depende del ejercicio)
+//   Nodo 2 = tronco (es el que dispara la alerta de inclinación)
+#define NODO_ID_CONFIG 1
 // ==========================================================
+
+static_assert(NODO_ID_CONFIG == 1 || NODO_ID_CONFIG == 2,
+              "NODO_ID_CONFIG debe ser 1 o 2 (el sistema usa 2 nodos)");
+const uint8_t NODO_ID = NODO_ID_CONFIG;
 
 const int MPU_ADDR = 0x68;
 const char* ssid = "LOQ 15IAX9"; 
@@ -114,6 +120,7 @@ void setup() {
   Wire.setClock(400000); // I2C Rápido a 400 kHz
 
   datos.nodo_id = NODO_ID;
+  Serial.printf("\n=== BeepMotion | NODO %u ===\n", NODO_ID);
 
   // Apenas arranca, dormimos el MPU6050 para no gastar mientras busca Wi-Fi
   dormirMPU();

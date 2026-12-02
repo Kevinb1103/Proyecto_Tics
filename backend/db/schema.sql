@@ -72,7 +72,7 @@ WITH reps_por_sesion AS (
         s.id AS sesion_id,
         s.paciente_id,
         s.fecha_hora,
-        COUNT(r.id)::INTEGER AS total_reps
+        COUNT(r.id) FILTER (WHERE r.tuvo_alerta IS NOT TRUE)::INTEGER AS total_reps   -- solo reps sin alerta
     FROM sesiones s
     JOIN repeticiones r ON r.sesion_id = s.id
     GROUP BY s.id, s.paciente_id, s.fecha_hora
@@ -86,4 +86,5 @@ SELECT
 FROM pacientes p
 JOIN reps_por_sesion rs ON rs.paciente_id = p.id
 GROUP BY p.id, p.nombre
+HAVING MAX(rs.total_reps) > 0
 ORDER BY max_repeticiones DESC, ultima_sesion DESC;

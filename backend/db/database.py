@@ -14,6 +14,7 @@ import os
 import threading
 
 import psycopg2
+import psycopg2.errors
 import psycopg2.extras
 
 # --- Credenciales -----------------------------------------------------------
@@ -158,6 +159,22 @@ def crear_paciente(nombre, rut, estatura_cm=None, peso_kg=None, notas_clinicas=N
         VALUES (%s, %s, %s, %s, %s)
         RETURNING *
     """, (nombre, rut, estatura_cm, peso_kg, notas_clinicas))
+
+
+def crear_visitante(nombre):
+    """Registro rápido para la feria: solo el nombre. El RUT (obligatorio y único en la tabla)
+    se reemplaza por un identificador correlativo VISITA-001, VISITA-002, ..."""
+    for _ in range(5):   # por si dos computadores registran al mismo tiempo
+        ultimo = consultar("""
+            SELECT COALESCE(MAX(CAST(SUBSTRING(rut FROM 8) AS INTEGER)), 0) AS n
+            FROM pacientes WHERE rut ~ '^VISITA-[0-9]+$'
+        """, uno=True)["n"]
+        identificador = f"VISITA-{ultimo + 1:03d}"
+        try:
+            return crear_paciente(nombre, identificador, None, None, "Visitante de la Feria de Proyectos")
+        except psycopg2.errors.UniqueViolation:
+            continue
+    raise ErrorBaseDatos("No se pudo generar un identificador de visitante, intente de nuevo")
 
 
 def actualizar_paciente(paciente_id, nombre, rut, estatura_cm=None, peso_kg=None, notas_clinicas=None):
@@ -441,15 +458,15 @@ def guardar_repeticiones_lote_con_respaldo(lista_reps):
 # =============================================================================
 
 def obtener_ranking_repeticiones(limite=20):
-    """Devuelve el máximo de repeticiones logradas en una serie por cada paciente,
-    ordenado de mayor a menor."""
+    """Mejor serie de cada participante contando SOLO las repeticiones sin alerta
+    (sin exceso, rango completo y Nodo 2 dentro de lo permitido), de mayor a menor."""
     return consultar("""
         WITH reps_por_sesion AS (
             SELECT
                 s.id AS sesion_id,
                 s.paciente_id,
                 s.fecha_hora,
-                COUNT(r.id)::INTEGER AS total_reps
+                COUNT(r.id) FILTER (WHERE r.tuvo_alerta IS NOT TRUE)::INTEGER AS total_reps
             FROM sesiones s
             JOIN repeticiones r ON r.sesion_id = s.id
             GROUP BY s.id, s.paciente_id, s.fecha_hora
@@ -463,6 +480,7 @@ def obtener_ranking_repeticiones(limite=20):
         FROM pacientes p
         JOIN reps_por_sesion rs ON rs.paciente_id = p.id
         GROUP BY p.id, p.nombre
+        HAVING MAX(rs.total_reps) > 0
         ORDER BY max_repeticiones DESC, ultima_sesion DESC
         LIMIT %s
     """, (limite,))
