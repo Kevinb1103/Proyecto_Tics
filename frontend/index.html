@@ -7,7 +7,7 @@
     <title>BeepMotion</title>
     <!-- Hoja de estilos nativa (Sin dependencias de frameworks CSS externos) -->
     <link rel="icon" type="image/png" href="./favicon.png?v=3">
-    <link rel="stylesheet" href="./css/styles.css?v=5">
+    <link rel="stylesheet" href="./css/styles.css?v=7">
     <!-- Librería gráfica Chart.js (Requerimiento de visualización RF7 / RNF4) -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
@@ -17,7 +17,7 @@
     <!-- ENCABEZADO Y NAVEGACIÓN PRINCIPAL -->
     <header class="app-header">
         <div class="brand-group">
-            <h1 class="brand-title">BeepMotion</h1>
+            <h1 class="brand-title"><img class="brand-logo" src="./logo.png" alt="BeepMotion" width="147" height="50"></h1>
             <p class="brand-subtitle">Monitoreo biomecánico con 2 sensores · UDP</p>
         </div>
 
@@ -154,8 +154,8 @@
                             <h4 id="tituloVisual" class="figura-titulo">Orientación de los Segmentos</h4>
                             <canvas id="avatarCanvas" width="300" height="320" class="figura-canvas"></canvas>
                             <p class="figura-leyenda">
-                                <span style="color: #64748b;">■ Patrón</span>
-                                <span style="color: #10b981;">■ Correcto</span>
+                                <span style="color: #737373;">■ Patrón</span>
+                                <span style="color: #4ee468;">■ Correcto</span>
                                 <span style="color: #ef4444;">■ Desviación</span>
                             </p>
                         </section>
@@ -602,7 +602,7 @@
     </div>
 
     <!-- Lógica de la aplicación y cliente WebSocket/REST -->
-    <script src="./js/script.js?v=6"></script>
+    <script src="./js/script.js?v=7"></script>
 </body>
 
 </html>

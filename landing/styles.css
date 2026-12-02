@@ -268,6 +268,12 @@ figure {
   color: var(--text-strong);
 }
 
+.brand__logo {
+  display: block;
+  height: 58px;
+  width: auto;
+}
+
 .brand__dot {
   width: 14px;
   height: 14px;
@@ -290,9 +296,11 @@ figure {
 /* ---------- Hero ---------- */
 
 .hero {
+  position: relative;
+  isolation: isolate;
   max-width: var(--max-width);
   margin: 0 auto;
-  padding: 72px 24px 80px;
+  padding: 72px 24px 200px;   /* espacio abajo para la onda */
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -722,5 +730,65 @@ figure {
 
   .ranking-col-series {
     display: none;
+  }
+}
+/* ---------- Onda del logo en la portada ---------- */
+.hero__onda {
+  position: absolute;
+  z-index: -1;
+  bottom: 8px;
+  left: 50%;
+  width: 100vw;
+  height: 160px;
+  transform: translateX(-50%);
+  pointer-events: none;
+  overflow: visible;
+}
+
+.hero__onda path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: dibujar-onda 2.4s ease-out 0.2s forwards;
+}
+
+.hero__onda-linea {
+  stroke-width: 3px;
+  opacity: 0.6;
+}
+
+.hero__onda-brillo {
+  stroke-width: 14px;
+  opacity: 0.08;
+  filter: blur(6px);
+}
+
+@keyframes dibujar-onda {
+  to { stroke-dashoffset: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero__onda path {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}
+
+main {
+  overflow-x: clip;   /* la onda ocupa todo el ancho sin crear scroll horizontal */
+}
+
+/* En celular la onda quedaría muy comprimida: se oculta */
+@media (max-width: 760px) {
+  .hero__onda {
+    display: none;
+  }
+
+  .hero {
+    padding-bottom: 56px;
   }
 }

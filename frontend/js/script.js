@@ -189,7 +189,7 @@ const telemetryChart = new Chart(ctxLive, {
             {
                 label: "Ángulo Medido",
                 data: Array(MAX_PUNTOS_GRAFICO).fill(0),
-                borderColor: "#10b981",
+                borderColor: "#4ee468",
                 borderWidth: 2,
                 tension: 0.3,
                 pointRadius: 0
@@ -197,7 +197,7 @@ const telemetryChart = new Chart(ctxLive, {
             {
                 label: "Patrón Referencia",
                 data: Array(MAX_PUNTOS_GRAFICO).fill(0),
-                borderColor: "#64748b",
+                borderColor: "#737373",
                 borderWidth: 1.5,
                 borderDash: [4, 4],
                 pointRadius: 0
@@ -209,7 +209,7 @@ const telemetryChart = new Chart(ctxLive, {
         maintainAspectRatio: false,
         animation: false,
         scales: {
-            y: { min: -10, max: 120, grid: { color: "#334155" } },
+            y: { min: -10, max: 120, grid: { color: "#2a2a2a" } },
             x: { grid: { display: false } }
         },
         plugins: { legend: { display: false } }
@@ -233,7 +233,7 @@ const chartTut = new Chart(ctxTut, {
         responsive: true,
         maintainAspectRatio: false,
         scales: {
-            y: { min: 0, suggestedMax: 5, grid: { color: "#334155" } },
+            y: { min: 0, suggestedMax: 5, grid: { color: "#2a2a2a" } },
             x: { grid: { display: false } }
         },
         plugins: { legend: { display: false } }
@@ -1090,7 +1090,7 @@ async function verPatronPaciente(pacienteId) {
         data: {
             labels: puntosX,
             datasets: [
-                { label: "Trayectoria Patrón (°)", data: curva, borderColor: "#10b981", borderWidth: 2, tension: 0.4, pointRadius: 0 },
+                { label: "Trayectoria Patrón (°)", data: curva, borderColor: "#4ee468", borderWidth: 2, tension: 0.4, pointRadius: 0 },
                 { label: "Límite superior", data: puntosX.map(() => peak + tol), borderColor: "#ef4444", borderDash: [4, 4], borderWidth: 1, pointRadius: 0 },
                 { label: "Límite inferior", data: puntosX.map(() => Math.max(15, peak - tol)), borderColor: "#f59e0b", borderDash: [4, 4], borderWidth: 1, pointRadius: 0 }
             ]
@@ -1099,7 +1099,7 @@ async function verPatronPaciente(pacienteId) {
             responsive: true,
             maintainAspectRatio: false,
             scales: {
-                y: { min: 0, suggestedMax: 120, grid: { color: "#334155" } },
+                y: { min: 0, suggestedMax: 120, grid: { color: "#2a2a2a" } },
                 x: { grid: { display: false } }
             },
             plugins: { legend: { display: false } }
@@ -1201,7 +1201,7 @@ function mostrarAnalisisSesion(sesion) {
 
     chartTut.data.labels = reps.map((r) => `Rep ${r.num_repeticion}${r.tuvo_alerta ? " (Falla)" : ""}`);
     chartTut.data.datasets[0].data = reps.map((r) => r.tiempo_bajo_tension);
-    chartTut.data.datasets[0].backgroundColor = reps.map((r) => (r.tuvo_alerta ? "#ef4444" : "#10b981"));
+    chartTut.data.datasets[0].backgroundColor = reps.map((r) => (r.tuvo_alerta ? "#ef4444" : "#4ee468"));
     chartTut.update();
 
     const res = calcularResumen(reps);
@@ -1308,16 +1308,16 @@ function dibujarDial(ctx, cx, cy, radio, titulo, angulo, patron, tolerancia, col
 
     ctx.save();
     ctx.lineCap = "round";
-    arco(0, 180, radio, "#334155", 6);                       // escala 0°-180°
+    arco(0, 180, radio, "#2a2a2a", 6);                       // escala 0°-180°
 
     if (typeof patron === "number") {                         // banda de tolerancia del patrón
         const min = Math.max(0, patron - tolerancia);
         const max = Math.min(180, patron + tolerancia);
-        arco(Math.round(min), Math.round(max), radio, "rgba(148, 163, 184, 0.55)", 10);
+        arco(Math.round(min), Math.round(max), radio, "rgba(163, 163, 163, 0.55)", 10);
         const p = punto(patron, radio + 8);
         const q = punto(patron, radio - 8);
         ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(p.x, p.y);
-        ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 2; ctx.stroke();
+        ctx.strokeStyle = "#a3a3a3"; ctx.lineWidth = 2; ctx.stroke();
     }
 
     if (typeof angulo === "number") {                         // aguja con el ángulo actual
@@ -1325,14 +1325,14 @@ function dibujarDial(ctx, cx, cy, radio, titulo, angulo, patron, tolerancia, col
         ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(fin.x, fin.y);
         ctx.strokeStyle = color; ctx.lineWidth = 6; ctx.stroke();
     }
-    ctx.beginPath(); ctx.arc(cx, cy, 6, 0, Math.PI * 2); ctx.fillStyle = "#38bdf8"; ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, cy, 6, 0, Math.PI * 2); ctx.fillStyle = "#ffffff"; ctx.fill();
 
-    ctx.fillStyle = "#e2e8f0";
+    ctx.fillStyle = "#e5e5e5";
     ctx.font = "600 12px sans-serif";
     ctx.textAlign = "left";
     ctx.fillText(titulo, 8, cy - radio - 14);
     ctx.font = "700 18px sans-serif";
-    ctx.fillStyle = typeof angulo === "number" ? color : "#64748b";
+    ctx.fillStyle = typeof angulo === "number" ? color : "#737373";
     ctx.textAlign = "right";
     ctx.fillText(typeof angulo === "number" ? `${angulo.toFixed(1)}°` : "--", 292, cy - radio - 12);
     ctx.restore();
@@ -1375,13 +1375,13 @@ function actualizarIndicadorSegmentos(anguloNodo1, anguloNodo2, patron, toleranc
 
     if (titulo) titulo.innerText = "Orientación de los Segmentos";
     const etiquetas = etiquetasNodos(ejercicio);
-    const color = hayError ? "#ef4444" : "#10b981";
+    const color = hayError ? "#ef4444" : "#4ee468";
     dibujarDial(ctx, 150, 140, 105, `Nodo 1: ${etiquetas.nodo1}`, anguloNodo1, patron, tolerancia, color);
-    dibujarDial(ctx, 150, 302, 105, `Nodo 2: ${etiquetas.nodo2}`, anguloNodo2, null, 0, "#10b981");
+    dibujarDial(ctx, 150, 302, 105, `Nodo 2: ${etiquetas.nodo2}`, anguloNodo2, null, 0, "#4ee468");
 }
 
 function dibujarSuelo(ctx) {
-    ctx.strokeStyle = "#334155";
+    ctx.strokeStyle = "#2a2a2a";
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(30, 285);
@@ -1448,7 +1448,7 @@ function dibujarCuerpo(ctx, angTibiaDeg, angFemurDeg, color, esFantasma = false,
     ctx.fill();
 
     if (!esFantasma) {
-        ctx.fillStyle = '#38bdf8';
+        ctx.fillStyle = '#ffffff';
         ctx.beginPath();
         ctx.arc(rodilla.x, rodilla.y, 5, 0, Math.PI * 2);
         ctx.fill();
@@ -1459,9 +1459,9 @@ function dibujarCuerpo(ctx, angTibiaDeg, angFemurDeg, color, esFantasma = false,
 function dibujarSentadilla(ctx, anguloActual, anguloNodo2, ref, hayError) {
     dibujarSuelo(ctx);
     // 1. Sombra del patrón ideal
-    dibujarCuerpo(ctx, Math.min(ref * 0.32, 35), ref, "rgba(148, 163, 184, 0.35)", true, null);
+    dibujarCuerpo(ctx, Math.min(ref * 0.32, 35), ref, "rgba(163, 163, 163, 0.35)", true, null);
     // 2. Paciente en vivo (piernas con Nodo 1, tronco con Nodo 2)
-    const color = hayError ? "#ef4444" : "#10b981";
+    const color = hayError ? "#ef4444" : "#4ee468";
     dibujarCuerpo(ctx, Math.min(anguloActual * 0.32, 35), anguloActual, color, false, anguloNodo2);
 }
 
@@ -1509,7 +1509,7 @@ function dibujarBrazo(ctx, anguloCodo, anguloTronco, color, esFantasma) {
     ctx.moveTo(mano.x + 10, mano.y); ctx.lineTo(mano.x + 14, mano.y);
     ctx.stroke();
     if (!esFantasma) {
-        ctx.fillStyle = "#38bdf8";
+        ctx.fillStyle = "#ffffff";
         ctx.beginPath(); ctx.arc(codo.x, codo.y, 5, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
@@ -1517,8 +1517,8 @@ function dibujarBrazo(ctx, anguloCodo, anguloTronco, color, esFantasma) {
 
 function dibujarCurl(ctx, anguloActual, anguloNodo2, ref, hayError) {
     dibujarSuelo(ctx);
-    dibujarBrazo(ctx, ref, anguloNodo2, "rgba(148, 163, 184, 0.35)", true);
-    dibujarBrazo(ctx, anguloActual, anguloNodo2, hayError ? "#ef4444" : "#10b981", false);
+    dibujarBrazo(ctx, ref, anguloNodo2, "rgba(163, 163, 163, 0.35)", true);
+    dibujarBrazo(ctx, anguloActual, anguloNodo2, hayError ? "#ef4444" : "#4ee468", false);
 }
 
 window.addEventListener("DOMContentLoaded", () => {
