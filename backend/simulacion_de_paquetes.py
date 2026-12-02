@@ -19,7 +19,7 @@ import math
 sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 # Misma IP donde escucha servidor.py (por defecto la del Hotspot de Windows),
 # así el plan B funciona sin tocar nada aunque el hotspot esté encendido.
-ip_servidor = os.environ.get("BEEP_UDP_IP", "192.168.137.1")
+ip_servidor = os.environ.get("BEEP_UDP_IP", "127.0.0.1")
 if ip_servidor == "0.0.0.0":
     ip_servidor = "127.0.0.1"
 destino = (ip_servidor, 5000)

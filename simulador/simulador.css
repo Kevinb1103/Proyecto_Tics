@@ -1,0 +1,171 @@
+/* Simulador BeepMotion: mismos colores que frontend/css/styles.css */
+:root {
+    --bg-body: #0f172a;
+    --bg-surface: #1e293b;
+    --border-color: #334155;
+    --text-primary: #f1f5f9;
+    --text-secondary: #94a3b8;
+    --emerald: #10b981;
+    --sky: #38bdf8;
+    --indigo: #6366f1;
+    --amber: #f59e0b;
+    --red: #ef4444;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+    background: var(--bg-body);
+    color: var(--text-primary);
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    line-height: 1.45;
+    min-height: 100vh;
+}
+
+.hidden { display: none !important; }
+
+.cabecera {
+    background: var(--bg-surface);
+    border-bottom: 1px solid var(--border-color);
+    padding: 1rem 1.5rem;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+}
+.cabecera h1 { font-size: 1.25rem; }
+.sub { color: var(--text-secondary); font-size: 0.875rem; }
+.selector { display: flex; align-items: center; gap: 0.5rem; }
+
+select, input[type="text"], input[type="number"] {
+    background: var(--bg-body);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 6px;
+    padding: 0.4rem 0.6rem;
+    font: inherit;
+}
+
+.grilla {
+    display: grid;
+    grid-template-columns: minmax(320px, 620px) minmax(300px, 1fr);
+    gap: 1.25rem;
+    padding: 1.25rem 1.5rem;
+    max-width: 1300px;
+    margin: 0 auto;
+}
+@media (max-width: 900px) { .grilla { grid-template-columns: 1fr; } }
+
+.columna { display: flex; flex-direction: column; gap: 1.25rem; }
+
+.tarjeta {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+    padding: 1rem 1.1rem;
+}
+.tarjeta h2 { font-size: 1rem; margin-bottom: 0.6rem; }
+.tarjeta h2 small { color: var(--text-secondary); font-weight: 400; font-size: 0.8rem; }
+
+.tarjeta-monito { text-align: center; }
+#lienzo {
+    width: 100%;
+    max-width: 600px;
+    aspect-ratio: 300 / 320;
+    background: #1e293b;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    touch-action: none;           /* para arrastrar con el dedo en tablet */
+    cursor: grab;
+}
+#lienzo.arrastrando { cursor: grabbing; }
+
+.ayuda { color: var(--text-secondary); font-size: 0.85rem; margin-top: 0.5rem; }
+.leyenda { font-size: 0.8rem; margin-top: 0.25rem; color: var(--text-secondary); }
+.c-verde { color: var(--emerald); }
+.c-celeste { color: var(--sky); }
+
+.sliders { margin-top: 1rem; text-align: left; display: flex; flex-direction: column; gap: 0.6rem; }
+.fila-slider { display: grid; grid-template-columns: 200px 1fr 60px; align-items: center; gap: 0.6rem; font-size: 0.875rem; }
+.fila-slider output { font-variant-numeric: tabular-nums; text-align: right; font-weight: 600; }
+input[type="range"] { accent-color: var(--emerald); width: 100%; }
+
+.btn {
+    background: var(--indigo);
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    padding: 0.5rem 0.9rem;
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+.btn:hover { filter: brightness(1.1); }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.btn-sec { background: #334155; }
+.btn-rojo { background: #b91c1c; }
+.btn-rojo.grabando { animation: parpadeo 1s infinite; }
+@keyframes parpadeo { 50% { opacity: 0.55; } }
+
+.dato { font-size: 0.875rem; color: var(--text-secondary); margin-bottom: 0.5rem; }
+.dato code { color: var(--text-primary); }
+.nota { font-size: 0.78rem; color: #64748b; margin-top: 0.5rem; }
+.error { font-size: 0.8rem; color: var(--red); margin-top: 0.4rem; }
+
+.badge { display: inline-block; font-size: 0.72rem; font-weight: 700; padding: 0.15rem 0.5rem; border-radius: 999px; margin-left: 0.3rem; }
+.badge-gris { background: #334155; color: var(--text-secondary); }
+.badge-verde { background: rgba(6, 78, 59, 0.7); color: #6ee7b7; }
+.badge-rojo { background: rgba(127, 29, 29, 0.6); color: #fca5a5; }
+
+.nodos { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; margin-bottom: 0.6rem; }
+.nodo {
+    display: flex; flex-direction: column; gap: 0.15rem;
+    background: var(--bg-body);
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    padding: 0.6rem;
+    font-size: 0.875rem;
+    cursor: pointer;
+}
+.nodo input { accent-color: var(--emerald); width: 16px; height: 16px; }
+.nodo small { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.nodo input { vertical-align: -3px; }
+.estado-nodo { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.02em; color: var(--text-secondary); }
+.estado-nodo.tx { color: #6ee7b7; }
+.estado-nodo.standby { color: var(--amber); }
+.estado-nodo.apagado { color: #64748b; }
+.check { font-size: 0.875rem; display: inline-flex; align-items: center; gap: 0.4rem; cursor: pointer; }
+.check input { accent-color: var(--emerald); }
+
+.metricas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.6rem; }
+.metricas > div {
+    background: var(--bg-body);
+    border-radius: 8px;
+    padding: 0.6rem;
+    display: flex; flex-direction: column; align-items: center;
+}
+.m-titulo { font-size: 0.75rem; color: var(--text-secondary); }
+.m-valor { font-size: 1.4rem; font-weight: 700; color: var(--sky); font-variant-numeric: tabular-nums; }
+.m-estado { font-size: 0.7rem; color: #64748b; font-weight: 600; }
+
+.eval {
+    margin-top: 0.6rem;
+    font-size: 0.85rem;
+    padding: 0.5rem 0.7rem;
+    border-radius: 8px;
+    background: var(--bg-body);
+    border-left: 4px solid #334155;
+}
+.eval.ok { border-color: var(--emerald); }
+.eval.alerta { border-color: var(--red); }
+.eval.aviso { border-color: var(--amber); }
+
+.botones { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.5rem; }
+.fila-guardar { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
+.fila-guardar input, .fila-guardar select { flex: 1; min-width: 0; }
+
+.generador { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem 0.8rem; margin-bottom: 0.7rem; font-size: 0.85rem; color: var(--text-secondary); }
+.generador label { display: flex; align-items: center; justify-content: space-between; gap: 0.4rem; }
+.generador input { width: 70px; }

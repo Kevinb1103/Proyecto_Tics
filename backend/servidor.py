@@ -80,6 +80,7 @@ estado_nodos = {
         "ultimo_t_ms": None,
         "ultimo_rx": 0.0,
         "ip": None,
+        "puerto": None,   # puerto desde el que manda el nodo (ESP32 = 5000; simulador = otro)
         "visto": False
     },
     2: {
@@ -90,6 +91,7 @@ estado_nodos = {
         "ultimo_t_ms": None,
         "ultimo_rx": 0.0,
         "ip": None,
+        "puerto": None,
         "visto": False
     }
 }
@@ -164,6 +166,19 @@ def obtener_ips_hotspot():
     return ips
 
 
+def direcciones_de_nodos():
+    """(ip, puerto) de los nodos ya vistos. Se manda al puerto 5000 (donde escucha el ESP32)
+    y también al puerto desde el que llegaron sus paquetes: para un ESP32 es el mismo 5000,
+    pero el simulador (simulador/simulador.py) usa otro porque el 5000 lo ocupa este servidor."""
+    direcciones = set()
+    for info in estado_nodos.values():
+        if info["ip"] is not None:
+            direcciones.add((info["ip"], UDP_PORT))
+            if info["puerto"] is not None:
+                direcciones.add((info["ip"], info["puerto"]))
+    return direcciones
+
+
 async def enviar_comando_udp(comando: str):
     """Envía START o STOP en ráfaga por Unicast a todas las IPs del Hotspot y por Broadcast."""
     global serie_activa, en_movimiento, pico_repeticion_actual
@@ -171,22 +186,21 @@ async def enviar_comando_udp(comando: str):
     en_movimiento = False
     pico_repeticion_actual = 0.0
 
-    # Juntamos las IPs ya registradas + las que Windows ve conectadas en el Hotspot
-    destinos = obtener_ips_hotspot()
-    for nid, info in estado_nodos.items():
-        if info["ip"] is not None:
-            destinos.add(info["ip"])
+    # Juntamos los nodos ya registrados + las IPs que Windows ve conectadas en el Hotspot
+    destinos = {(ip, UDP_PORT) for ip in obtener_ips_hotspot()}
+    destinos |= direcciones_de_nodos()
+    destinos.add((UDP_BROADCAST_IP, UDP_PORT))
 
     mensaje = comando.encode("utf-8")
     for _ in range(5):
-        for ip_destino in [UDP_BROADCAST_IP, *destinos]:
+        for destino in destinos:
             try:
-                sock.sendto(mensaje, (ip_destino, UDP_PORT))
+                sock.sendto(mensaje, destino)
             except OSError as e:   # ej. hotspot apagado: no botamos la conexión con la web
-                print(f"[UDP] No se pudo enviar '{comando}' a {ip_destino}: {e}")
+                print(f"[UDP] No se pudo enviar '{comando}' a {destino[0]}:{destino[1]}: {e}")
         await asyncio.sleep(0.05)
 
-    print(f"[UDP] Ráfaga '{comando}' enviada por Unicast a: {sorted(destinos)}")
+    print(f"[UDP] Ráfaga '{comando}' enviada a: {sorted(f'{ip}:{p}' for ip, p in destinos)}")
 
 def iniciar_calibracion_zeroing():
     """Activa una ventana de 2 segundos para fijar la postura actual como 0°."""
@@ -416,10 +430,10 @@ def reenviar_start_a_nodos_caidos(ahora: float):
     if not caidos:
         return
     ultimo_reenvio_start = ahora
-    destinos = {UDP_BROADCAST_IP} | {info["ip"] for info in estado_nodos.values() if info["ip"]}
-    for ip_destino in destinos:
+    destinos = {(UDP_BROADCAST_IP, UDP_PORT)} | direcciones_de_nodos()
+    for destino in destinos:
         try:
-            sock.sendto(b"START", (ip_destino, UDP_PORT))
+            sock.sendto(b"START", destino)
         except OSError:
             pass   # hotspot apagado: se reintenta en el próximo ciclo
 
@@ -455,7 +469,12 @@ async def recibir_udp():
     print(f"[FILTRO] Usando filtro {'de Madgwick (beta=' + str(MADGWICK_BETA) + ')' if FILTRO == 'madgwick' else 'complementario'}")
 
     while True:
-        data, addr = await loop.sock_recvfrom(sock, 1024)
+        try:
+            data, addr = await loop.sock_recvfrom(sock, 1024)
+        except ConnectionResetError:
+            # Windows: si mandamos START/STOP a un puerto donde ya nadie escucha (ej. se cerró el
+            # simulador), la siguiente lectura lanza este error. No es grave: seguimos escuchando.
+            continue
         if len(data) != 17:
             continue
 
@@ -466,8 +485,8 @@ async def recibir_udp():
         ahora = time.time()
         info = estado_nodos[nodo]
 
-        if info["ip"] != addr[0]:
-            info["ip"] = addr[0]
+        if info["ip"] != addr[0] or info["puerto"] != addr[1]:
+            info["ip"], info["puerto"] = addr[0], addr[1]
             print(f"[Red UDP] Nodo {nodo} detectado en {addr[0]}:{addr[1]}")
 
         if info["ultimo_t_ms"] is None:

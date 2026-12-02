@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BeepMotion · Simulador de nodos</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="simulador.css">
+</head>
+
+<body>
+    <header class="cabecera">
+        <div>
+            <h1>BeepMotion · Simulador de nodos</h1>
+            <p class="sub">Mueve el monito y se envían paquetes UDP de 17 bytes a 100 Hz, igual que el ESP32.</p>
+        </div>
+        <div class="selector">
+            <label for="selEjercicio">Ejercicio</label>
+            <select id="selEjercicio">
+                <option value="sentadilla">Sentadilla</option>
+                <option value="curl">Curl de bíceps</option>
+            </select>
+        </div>
+    </header>
+
+    <main class="grilla">
+        <!-- ================= Monito ================= -->
+        <section class="tarjeta tarjeta-monito">
+            <h2 id="tituloFigura">Simulación Postural 2D (Vista Lateral)</h2>
+            <canvas id="lienzo" width="600" height="640"></canvas>
+            <p class="ayuda" id="ayudaArrastre">Arrastra los círculos azules: la cadera mueve el Nodo 1 (muslo) y la cabeza el Nodo 2 (tronco).</p>
+            <p class="leyenda">
+                <span class="c-verde">■ Simulado (lo que envías)</span> &nbsp;|&nbsp;
+                <span class="c-celeste">■ Lo que calcula el servidor</span>
+            </p>
+
+            <div class="sliders">
+                <div class="fila-slider">
+                    <label for="sliderN1" id="etqN1">Nodo 1 · Flexión de muslo</label>
+                    <input type="range" id="sliderN1" min="-30" max="160" step="0.5" value="0">
+                    <output id="valN1">0.0°</output>
+                </div>
+                <div class="fila-slider">
+                    <label for="sliderN2" id="etqN2">Nodo 2 · Inclinación de tronco</label>
+                    <input type="range" id="sliderN2" min="-30" max="120" step="0.5" value="0">
+                    <output id="valN2">0.0°</output>
+                </div>
+                <button class="btn btn-sec" id="btnPosturaInicial">Volver a postura inicial (0°, 0°)</button>
+            </div>
+        </section>
+
+        <div class="columna">
+            <!-- ================= Nodos simulados ================= -->
+            <section class="tarjeta">
+                <h2>Nodos simulados</h2>
+                <p class="dato">Destino UDP: <code id="txtDestino">--</code> <span id="badgeSim" class="badge badge-gris">Sin conexión con simulador.py</span></p>
+                <div class="nodos">
+                    <label class="nodo">
+                        <span><input type="checkbox" id="chkNodo1" checked> <b>Nodo 1</b> encendido</span>
+                        <span class="estado-nodo" id="txtEstado1">STANDBY</span>
+                        <small id="txtEnviados1">0 paquetes</small>
+                    </label>
+                    <label class="nodo">
+                        <span><input type="checkbox" id="chkNodo2" checked> <b>Nodo 2</b> encendido</span>
+                        <span class="estado-nodo" id="txtEstado2">STANDBY</span>
+                        <small id="txtEnviados2">0 paquetes</small>
+                    </label>
+                </div>
+                <p class="dato">Último comando del servidor: <b id="txtComando">ninguno todavía</b></p>
+                <label class="check"><input type="checkbox" id="chkRuido"> Ruido del sensor (MPU6050 real)</label><br>
+                <label class="check"><input type="checkbox" id="chkSiempre"> Transmitir siempre (ignorar START/STOP)</label>
+                <p class="nota">Como el ESP32, los nodos esperan en STANDBY hasta que pulses <b>Iniciar Serie</b> en la página normal, y vuelven a STANDBY con Detener.
+                    Apaga un nodo durante la serie para ver el TIMEOUT: al encenderlo vuelve en STANDBY y el servidor lo reactiva solo con START.</p>
+                <p class="error hidden" id="txtErrorUdp"></p>
+            </section>
+
+            <!-- ================= Lo que recibe el servidor ================= -->
+            <section class="tarjeta">
+                <h2>Servidor <small>ws://127.0.0.1:8000</small></h2>
+                <p class="dato"><span id="badgeWs" class="badge badge-gris">Desconectado</span></p>
+                <div class="metricas">
+                    <div><span class="m-titulo">Nodo 1</span><span class="m-valor" id="srvN1">--</span><span class="m-estado" id="srvEstado1">--</span></div>
+                    <div><span class="m-titulo">Nodo 2</span><span class="m-valor" id="srvN2">--</span><span class="m-estado" id="srvEstado2">--</span></div>
+                    <div><span class="m-titulo">Repeticiones</span><span class="m-valor" id="srvReps">--</span><span class="m-estado" id="srvSerie">--</span></div>
+                </div>
+                <p class="eval" id="srvEval">Esperando datos del servidor…</p>
+                <p class="nota">Calibra, graba el patrón e inicia la serie desde la página normal (http://127.0.0.1:8001). Calibra con el monito de pie (0°).</p>
+            </section>
+
+            <!-- ================= Movimiento personalizado ================= -->
+            <section class="tarjeta">
+                <h2>Movimiento personalizado</h2>
+                <div class="botones">
+                    <button class="btn btn-rojo" id="btnGrabar">● Grabar</button>
+                    <button class="btn" id="btnReproducir" disabled>▶ Reproducir</button>
+                    <button class="btn btn-sec" id="btnDetener" disabled>■ Detener</button>
+                    <label class="check"><input type="checkbox" id="chkBucle" checked> En bucle</label>
+                </div>
+                <p class="dato" id="txtGrabacion">Pulsa Grabar y mueve el monito. Se guardan las 2 posiciones a 50 Hz.</p>
+                <div class="fila-guardar">
+                    <input type="text" id="inpNombre" placeholder="nombre (ej: sentadilla_profunda)">
+                    <button class="btn btn-sec" id="btnGuardar" disabled>Guardar</button>
+                </div>
+                <div class="fila-guardar">
+                    <select id="selMovimientos"></select>
+                    <button class="btn btn-sec" id="btnCargar">Cargar</button>
+                </div>
+            </section>
+
+            <!-- ================= Generador ================= -->
+            <section class="tarjeta">
+                <h2>Generador de repeticiones</h2>
+                <div class="generador">
+                    <label>Profundidad Nodo 1 <span><input type="number" id="genProf" value="90" min="0" max="160"> °</span></label>
+                    <label>Máx. Nodo 2 <span><input type="number" id="genTronco" value="35" min="-30" max="120"> °</span></label>
+                    <label>Duración por rep. <span><input type="number" id="genDur" value="2.5" min="0.5" max="10" step="0.5"> s</span></label>
+                    <label>Repeticiones <span><input type="number" id="genReps" value="5" min="1" max="50"> &nbsp;</span></label>
+                </div>
+                <button class="btn" id="btnGenerar">Generar y reproducir</button>
+                <p class="nota">Sube la profundidad sobre el patrón + tolerancia para probar "Exceso de rango", o déjala bajo el mínimo para "Rango incompleto".</p>
+            </section>
+        </div>
+    </main>
+
+    <script src="simulador.js"></script>
+</body>
+
+</html>
