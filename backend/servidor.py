@@ -22,6 +22,7 @@ VERTICAL = (0.0, 0.0, 1.0)   # referencia antes de calibrar: inclinación respec
 
 clientes = set()          # navegadores conectados
 angulo_patron = 85.0      # se actualizará automáticamente al grabar el patrón
+inclinacion_patron = None # máximo del Nodo 2 en la repetición patrón (None = sin referencia)
 ENVIAR_CADA = 5           # 100 Hz / 5 = 20 Hz hacia el navegador
 
 UDP_BROADCAST_IP = "192.168.137.255"
@@ -67,6 +68,9 @@ sesion_id_actual = None     # se crea al presionar "Iniciar Serie"
 num_repeticion = 0
 rep_inicio = 0.0            # momento en que empezó la repetición (para el TUT)
 rep_tuvo_exceso = False
+rep_tuvo_tronco = False      # el Nodo 2 superó su referencia durante la repetición
+rep_aviso_incompleto = False # ya se avisó "incompleto" en esta repetición
+MARGEN_REGRESO = 8.0         # si baja este margen desde su máximo sin llegar a la meta -> "incompleto"
 rep_max_nodo2 = 0.0
 pico_nodo2_patron = 0.0
 tareas_bd = set()           # guardados en curso (evita que Python los borre antes de terminar)
@@ -255,8 +259,9 @@ def en_segundo_plano(corrutina):
 
 async def cargar_patron_desde_bd():
     """Busca el patrón activo del paciente y ejercicio elegidos y lo deja como referencia."""
-    global angulo_patron, tolerancia_actual, patron_id_actual
+    global angulo_patron, tolerancia_actual, patron_id_actual, inclinacion_patron
     patron_id_actual = None
+    inclinacion_patron = None
     if paciente_id_actual is None or ejercicio_id_actual is None:
         return None
     patron = await en_hilo(db.patron_activo, paciente_id_actual, ejercicio_id_actual)
@@ -264,6 +269,8 @@ async def cargar_patron_desde_bd():
         patron_id_actual = patron["id"]
         angulo_patron = float(patron["angulo_principal_ref"])
         tolerancia_actual = float(patron["umbral_tolerancia"])
+        if patron.get("inclinacion_postur_ref") is not None:
+            inclinacion_patron = float(patron["inclinacion_postur_ref"])
         print(f"[BD] Patrón #{patron_id_actual} cargado: {angulo_patron}° ± {tolerancia_actual}°")
     else:
         print("[BD] Este paciente aún no tiene patrón para este ejercicio. Grábelo antes de la serie.")
@@ -312,6 +319,8 @@ def registrar_repeticion_en_memoria(ahora, pico, incompleta):
         motivos.append("Exceso de rango")
     if incompleta:
         motivos.append("Rango incompleto")
+    if rep_tuvo_tronco:
+        motivos.append("Inclinación excesiva (Nodo 2)")
 
     datos_rep = {
         "num_repeticion": num_repeticion,
@@ -460,6 +469,7 @@ async def recibir_udp():
     global grabando_patron, pico_patron_actual, angulo_patron, patron_guardado_hasta
     global en_movimiento, pico_repeticion_actual, alerta_incompleta_hasta, ultimo_pico_fallido
     global rep_inicio, rep_tuvo_exceso, rep_max_nodo2, pico_nodo2_patron
+    global rep_tuvo_tronco, inclinacion_patron, rep_aviso_incompleto
 
     loop = asyncio.get_running_loop()
     print(f"Escuchando UDP en el puerto {UDP_PORT} (Broadcast habilitado)...")
@@ -592,6 +602,7 @@ async def recibir_udp():
                 mensaje_eval = f"¡Patrón guardado en {angulo_patron}°!"
                 print(f"[PATRÓN] ¡Guardado con éxito en {angulo_patron}°!")
                 incl_ref = round(pico_nodo2_patron, 1) if n2_activo else None
+                inclinacion_patron = incl_ref
                 en_segundo_plano(guardar_patron_bd(angulo_patron, incl_ref, tolerancia_actual))
         elif ahora < patron_guardado_hasta:
             estado_eval = "PATRON_GUARDADO"
@@ -599,21 +610,39 @@ async def recibir_udp():
         else:
             limite_min = max(UMBRAL_SUBIDA, angulo_patron - tolerancia_actual)
             limite_max = angulo_patron + tolerancia_actual
+            # Umbral para considerar que empezó una repetición: 30° en movimientos amplios,
+            # pero proporcional al patrón en ejercicios de poco recorrido (nunca bajo 20°)
+            umbral_inicio = max(UMBRAL_SUBIDA + 5.0, min(UMBRAL_BAJADA, 0.4 * angulo_patron))
+            # Nodo 2: alerta si se inclina más que en el patrón + la misma tolerancia
+            limite_nodo2 = (inclinacion_patron + tolerancia_actual) if inclinacion_patron is not None else None
+            exceso_nodo2 = limite_nodo2 is not None and n2_activo and ang_nodo2 > limite_nodo2
 
             # Solo contamos ciclos mientras la serie esté activa (START -> STOP)
             if serie_activa:
-                if angulo_final > UMBRAL_BAJADA:
+                if angulo_final > umbral_inicio or (en_movimiento and angulo_final >= UMBRAL_SUBIDA):
                     if not en_movimiento:
                         en_movimiento = True
                         rep_inicio = ahora
                         rep_tuvo_exceso = False
+                        rep_tuvo_tronco = False
+                        rep_aviso_incompleto = False
                         rep_max_nodo2 = 0.0
                     if angulo_final > pico_repeticion_actual:
                         pico_repeticion_actual = angulo_final
                     rep_max_nodo2 = max(rep_max_nodo2, ang_nodo2)
+                    if exceso_nodo2:
+                        rep_tuvo_tronco = True
+                    # Rango incompleto EN EL MOMENTO: empezó a volver sin haber llegado a la meta
+                    if (pico_repeticion_actual < limite_min and
+                            angulo_final < pico_repeticion_actual - MARGEN_REGRESO and
+                            not rep_aviso_incompleto):
+                        rep_aviso_incompleto = True
+                        alerta_incompleta_hasta = ahora + 2.0
+                        ultimo_pico_fallido = pico_repeticion_actual
                 elif en_movimiento and angulo_final < UMBRAL_SUBIDA:
                     incompleta = pico_repeticion_actual < limite_min
-                    if incompleta:
+                    if incompleta and not rep_aviso_incompleto:
+                        # Respaldo: repetición tan corta que volvió sin pasar por la detección en movimiento
                         alerta_incompleta_hasta = ahora + 2.0
                         ultimo_pico_fallido = pico_repeticion_actual
                     registrar_repeticion_en_memoria(ahora, pico_repeticion_actual, incompleta)
@@ -625,6 +654,10 @@ async def recibir_udp():
                 if en_movimiento:
                     rep_tuvo_exceso = True
                 mensaje_eval = f"¡Exceso de rango! {angulo_final:.1f}° supera el máximo de {limite_max:.1f}°."
+            elif serie_activa and exceso_nodo2:
+                estado_eval = "TRONCO"
+                mensaje_eval = (f"Nodo 2 en {ang_nodo2:.1f}°: supera el máximo de {limite_nodo2:.1f}° "
+                                f"(patrón {inclinacion_patron:.1f}° ± {tolerancia_actual:.0f}°).")
             elif ahora < alerta_incompleta_hasta:
                 estado_eval = "INCOMPLETO"
                 mensaje_eval = f"¡Rango incompleto! Llegaste a {ultimo_pico_fallido:.1f}° (Meta mín: {limite_min:.1f}°)."

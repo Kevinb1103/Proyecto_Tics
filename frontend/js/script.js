@@ -266,10 +266,17 @@ function actualizarTelemetriaEnVivo(anguloActual, anguloPatron, estadoEval = nul
     const desviacion = Math.abs(anguloActual - anguloPatron);
 
     if (estadoEval !== null) {
-        if (estadoEval === "EXCESO" || estadoEval === "INCOMPLETO") {
+        if (estadoEval === "EXCESO" || estadoEval === "INCOMPLETO" || estadoEval === "TRONCO") {
             hayFalla = true;
-            tituloMostrar = estadoEval === "EXCESO" ? "¡ALERTA: EXCESO DE RANGO!" : "¡ALERTA: RANGO INCOMPLETO!";
-            subMostrar = mensajeEval;
+            if (estadoEval === "TRONCO") {
+                // El nombre del Nodo 2 depende del ejercicio (ej. "Inclinación de tronco")
+                const nodo2 = etiquetasNodos(ejercicioSeleccionado()).nodo2;
+                tituloMostrar = `¡ALERTA: ${nodo2.toUpperCase()} EXCESIVA!`;
+                subMostrar = `${nodo2} — ${mensajeEval}`;
+            } else {
+                tituloMostrar = estadoEval === "EXCESO" ? "¡ALERTA: EXCESO DE RANGO!" : "¡ALERTA: RANGO INCOMPLETO!";
+                subMostrar = mensajeEval;
+            }
         } else if (estadoEval === "GRABANDO") {
             tituloMostrar = "Grabando Repetición Patrón...";
             subMostrar = mensajeEval;
