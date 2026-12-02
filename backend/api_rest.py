@@ -19,13 +19,16 @@ Rutas:
     GET    /api/pacientes/<id>
     PUT    /api/pacientes/<id>
     DELETE /api/pacientes/<id>
-    GET    /api/pacientes/<id>/sesiones
+    GET    /api/pacientes/<id>/sesiones       (sesiones de la persona, cada una con sus series)
     GET    /api/pacientes/<id>/patron?ejercicio_id=<id>
     PUT    /api/patrones/<id>                 (body: {"umbral_tolerancia": 12})
-    GET    /api/sesiones/ultima?paciente_id=<id>
+    POST   /api/sesiones                      (body: {"paciente_id": 3, "observaciones": "..."})
     GET    /api/sesiones/<id>
-    PUT    /api/sesiones/<id>                 (body: {"observaciones": "..."})
-    DELETE /api/sesiones/<id>
+    PUT    /api/sesiones/<id>                 (body: {"observaciones": "...", "estado": "abierta"|"cerrada"})
+    DELETE /api/sesiones/<id>                 (borra también sus series y repeticiones)
+    GET    /api/series/ultima?paciente_id=<id>
+    GET    /api/series/<id>                   (serie con sus repeticiones, para Resultados)
+    DELETE /api/series/<id>
 """
 
 import json
@@ -210,25 +213,53 @@ def atender(metodo, partes, query, cuerpo):
             raise ErrorPeticion(404, "Patrón no encontrado")
         return 200, patron
 
-    # ---------------- Sesiones ----------------
-    if partes and partes[0] == "sesiones":
-        if partes == ["sesiones", "ultima"] and metodo == "GET":
+    # ---------------- Sesiones (agrupan series) ----------------
+    if partes == ["sesiones"] and metodo == "POST":
+        paciente_id = entero(cuerpo.get("paciente_id"))
+        if db.obtener_paciente(paciente_id) is None:
+            raise ErrorPeticion(404, "Paciente no encontrado")
+        return 201, db.crear_sesion(paciente_id, texto_o_none(cuerpo.get("observaciones")))
+
+    if len(partes) == 2 and partes[0] == "sesiones":
+        sesion_id = entero(partes[1])
+        if metodo == "GET":
+            sesion = db.obtener_sesion(sesion_id)
+            if sesion is None:
+                raise ErrorPeticion(404, "Sesión no encontrada")
+            return 200, sesion
+        if metodo == "PUT":
+            estado = cuerpo.get("estado")
+            if estado not in (None, "abierta", "cerrada"):
+                raise ErrorPeticion(400, "El estado debe ser 'abierta' o 'cerrada'")
+            observaciones = cuerpo.get("observaciones")
+            if observaciones is not None:
+                observaciones = str(observaciones).strip()
+            sesion = db.actualizar_sesion(sesion_id, observaciones, estado)
+            if sesion is None:
+                raise ErrorPeticion(404, "Sesión no encontrada")
+            return 200, sesion
+        if metodo == "DELETE":
+            if db.eliminar_sesion(sesion_id) == 0:
+                raise ErrorPeticion(404, "Sesión no encontrada")
+            return 200, {"ok": True}
+
+    # ---------------- Series (Iniciar -> Detener) ----------------
+    if partes and partes[0] == "series":
+        if partes == ["series", "ultima"] and metodo == "GET":
             pid = query.get("paciente_id", [None])[0]
-            sesion_id = db.ultima_sesion_con_datos(entero(pid) if pid else None)
-            return 200, (db.detalle_sesion(sesion_id) if sesion_id else None)
+            serie_id = db.ultima_serie_con_datos(entero(pid) if pid else None)
+            return 200, (db.detalle_serie(serie_id) if serie_id else None)
 
         if len(partes) == 2:
-            sesion_id = entero(partes[1])
+            serie_id = entero(partes[1])
             if metodo == "GET":
-                sesion = db.detalle_sesion(sesion_id)
-                if sesion is None:
-                    raise ErrorPeticion(404, "Sesión no encontrada")
-                return 200, sesion
-            if metodo == "PUT":
-                return 200, db.actualizar_observaciones_sesion(sesion_id, cuerpo.get("observaciones"))
+                serie = db.detalle_serie(serie_id)
+                if serie is None:
+                    raise ErrorPeticion(404, "Serie no encontrada")
+                return 200, serie
             if metodo == "DELETE":
-                if db.eliminar_sesion(sesion_id) == 0:
-                    raise ErrorPeticion(404, "Sesión no encontrada")
+                if db.eliminar_serie(serie_id) == 0:
+                    raise ErrorPeticion(404, "Serie no encontrada")
                 return 200, {"ok": True}
 
     raise ErrorPeticion(404, f"Ruta no encontrada: {metodo} /api/{'/'.join(partes)}")

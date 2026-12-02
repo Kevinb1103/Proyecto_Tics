@@ -20,8 +20,9 @@ ESPERADO = {
     "pacientes": ["id", "nombre", "rut", "estatura_cm", "peso_kg", "notas_clinicas", "fecha_registro"],
     "patrones": ["id", "paciente_id", "ejercicio_id", "angulo_principal_ref", "desv_articular_ref",
                  "inclinacion_postur_ref", "umbral_tolerancia", "activo"],
-    "sesiones": ["id", "paciente_id", "patron_id", "fecha_hora", "observaciones"],
-    "repeticiones": ["id", "sesion_id", "num_repeticion", "tiempo_bajo_tension", "angulo_principal_max",
+    "sesiones": ["id", "paciente_id", "fecha_inicio", "fecha_fin", "observaciones", "estado"],
+    "series": ["id", "sesion_id", "paciente_id", "patron_id", "ejercicio_id", "fecha_hora", "observaciones"],
+    "repeticiones": ["id", "serie_id", "num_repeticion", "tiempo_bajo_tension", "angulo_principal_max",
                      "desviacion_articular_max", "inclinacion_postural_max", "tuvo_alerta", "motivo_alerta"],
 }
 
@@ -73,7 +74,7 @@ def main():
             print(f"  [{e['id']}] {e['nombre']}: Nodo 1 = {e['etiqueta_angulo_1'] or '(sin etiqueta)'} | "
                   f"Nodo 2 = {nodo2 or '(sin etiqueta)'}")
     else:
-        print("\nHay diferencias. Tablas vacías con otros nombres: ejecuta db/corregir_tablas.sql en el SQL Editor de Supabase.")
+        print("\nHay diferencias. Si falta la tabla 'series': ejecuta db/migrar_sesiones_series.sql en el SQL Editor de Supabase.")
 
 
 if __name__ == "__main__":

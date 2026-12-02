@@ -82,7 +82,7 @@ function conectarWebSocketServidor() {
                 mostrarResultadoCalibracion(payload.nodos);
                 return;
             }
-            if (payload.tipo === "patron" || payload.tipo === "sesion_iniciada" || payload.tipo === "sesion_cerrada") {
+            if (payload.tipo === "patron" || payload.tipo === "serie_iniciada" || payload.tipo === "serie_cerrada") {
                 manejarMensajeSesion(payload);
                 return;
             }
@@ -387,8 +387,8 @@ function limpiarLogAlertas() {
  * 6. SIMULADOR LOCAL Y CONTROLES DE INTERFAZ (MODO DEMO / WOKWI)
  * ============================================================================ */
 
-function cambiarTab(tabId) {
-    const vistas = ["tabLive", "tabPostSerie", "tabPacientes", "tabEjercicios", "tabManual"];
+function cambiarTab(tabId, conservarPersona = false) {
+    const vistas = ["tabLive", "tabPostSerie", "tabPacientes", "tabSesiones", "tabEjercicios", "tabManual"];
     vistas.forEach((id) => {
         document.getElementById(id).classList.toggle("hidden", id !== tabId);
     });
@@ -397,6 +397,7 @@ function cambiarTab(tabId) {
         tabLive: "btnTabLive",
         tabPostSerie: "btnTabPostSerie",
         tabPacientes: "btnTabPacientes",
+        tabSesiones: "btnTabSesiones",
         tabEjercicios: "btnTabEjercicios",
         tabManual: "btnTabManual"
     };
@@ -405,6 +406,15 @@ function cambiarTab(tabId) {
         const boton = document.getElementById(btnId);
         boton.classList.toggle("active", vista === tabId);
     });
+
+    if (tabId === "tabSesiones") {
+        // Por defecto muestra las sesiones de la persona elegida en "3. Medir"
+        const enMedir = idsSeleccionados().paciente_id;
+        if (!conservarPersona && enMedir !== null) {
+            document.getElementById("selectPacienteSesiones").value = String(enMedir);
+        }
+        cargarSesionesPersona();
+    }
 }
 
 function actualizarEtiquetaTolerancia(valor) {
@@ -486,7 +496,7 @@ function restaurarNodo() {
 
 let temporizadorCalibracion = null;
 
-/* ---------------------- Pasos de la pestaña "2. Medir" ---------------------- */
+/* ---------------------- Pasos de la pestaña "3. Medir" ---------------------- */
 // Cada paso se marca con ✓ cuando está listo; el siguiente pendiente se resalta.
 let calibracionOk = false;   // última calibración exitosa (se reinicia al cambiar persona/ejercicio)
 let patronListo = false;     // el servidor informó que hay patrón para persona + ejercicio
@@ -607,7 +617,7 @@ async function grabarPatron() {
 // Datos cargados desde PostgreSQL (vía api_rest.py)
 let pacientesBD = [];
 let ejerciciosBD = [];
-let sesionPostSerie = null;   // sesión mostrada en la pestaña "3. Resultados"
+let sesionPostSerie = null;   // serie mostrada en la pestaña "4. Resultados"
 let patronEnModal = null;     // patrón abierto en el modal de patrón
 
 /** Evita que un nombre con < > rompa el HTML al insertarlo en la tabla. */
@@ -666,7 +676,7 @@ function renderizarTablaEjercicios() {
         const etq = etiquetasNodos(e);
         const enUso = Number(e.total_patrones) > 0;
         const uso = enUso
-            ? `${e.total_patrones} patrón(es) · ${e.total_sesiones} sesión(es)`
+            ? `${e.total_patrones} patrón(es) · ${e.total_series} serie(s)`
             : "Sin uso";
         return `
             <tr>
@@ -759,6 +769,15 @@ async function cargarPacientes() {
             select.value = seleccionAnterior;
         }
     }
+
+    // Mismo listado en la pestaña "2. Sesiones"
+    const selectSes = document.getElementById("selectPacienteSesiones");
+    if (selectSes) {
+        const anteriorSes = selectSes.value;
+        selectSes.innerHTML = select.innerHTML;
+        if (pacientesBD.some((p) => String(p.id) === anteriorSes)) selectSes.value = anteriorSes;
+        else selectSes.value = select.value;
+    }
     actualizarPasos();
 }
 
@@ -773,7 +792,7 @@ function renderizarTablaPacientes() {
             p.estatura_cm ? `${p.estatura_cm} cm` : null,
             p.peso_kg ? `${p.peso_kg} kg` : null,
             p.notas_clinicas ? escaparHTML(p.notas_clinicas) : null,
-            `${p.total_sesiones} sesión(es)`
+            `${p.total_sesiones} sesión(es) · ${p.total_series} serie(s)`
         ].filter(Boolean).join(" | ");
         const patron = p.patron_id
             ? `<span class="badge badge-online">${p.angulo_principal_ref}° (&plusmn;${p.umbral_tolerancia}°)</span>`
@@ -789,7 +808,7 @@ function renderizarTablaPacientes() {
                 <td>${patron}</td>
                 <td class="table-actions">
                     <button class="btn-link text-emerald" onclick="verPatronPaciente(${p.id})">Ver Patrón</button>
-                    <button class="btn-link text-indigo" onclick="consultarHistorialPaciente(${p.id})">Historial</button>
+                    <button class="btn-link text-indigo" onclick="irASesionesDe(${p.id})">Sesiones</button>
                     <button class="btn-link" onclick="abrirModalPaciente(${p.id})">Editar</button>
                     <button class="btn-link text-red" onclick="eliminarPaciente(${p.id})">Eliminar</button>
                 </td>
@@ -802,7 +821,7 @@ async function cargarDatosIniciales() {
         await cargarEjercicios();
         await cargarPacientes();
         seleccionarPacienteEjercicio();
-        const ultima = await peticionBackendREST("/sesiones/ultima");
+        const ultima = await peticionBackendREST("/series/ultima");
         if (ultima) mostrarAnalisisSesion(ultima);
     } catch (err) {
         console.warn("API REST no disponible:", err);
@@ -858,6 +877,7 @@ function seleccionarPacienteEjercicio() {
     calibracionOk = false;
     patronListo = false;
     actualizarPasos();
+    actualizarInfoSesionLive();
     const ids = idsSeleccionados();
     if (ids.paciente_id === null || ids.ejercicio_id === null) return;
     if (websocketCliente && websocketCliente.readyState === WebSocket.OPEN) {
@@ -878,16 +898,47 @@ function manejarMensajeSesion(msg) {
         } else {
             info.innerText = "Este paciente aún no tiene patrón para este ejercicio: grábelo antes de la serie.";
         }
-    } else if (msg.tipo === "sesion_iniciada") {
-        info.innerText = msg.guardando
-            ? `Sesión #${msg.sesion_id} en curso: cada repetición se guarda en PostgreSQL.`
-            : "Serie en vivo SIN guardar (sin paciente o sin conexión a la base de datos).";
-    } else if (msg.tipo === "sesion_cerrada") {
-        if (msg.sesion_id) {
-            info.innerText = `Sesión #${msg.sesion_id} guardada con ${msg.repeticiones} repetición(es). Ver pestaña "3. Resultados".`;
-            cargarAnalisisSesion(msg.sesion_id);
+    } else if (msg.tipo === "serie_iniciada") {
+        info.innerText = !msg.guardando
+            ? "Serie en vivo SIN guardar (no hay persona seleccionada)."
+            : msg.numero_sesion
+                ? `Serie en curso dentro de la Sesión ${msg.numero_sesion}: se guarda al detener (si tiene repeticiones).`
+                : "Serie en curso: se guarda al detener (si tiene repeticiones).";
+        actualizarInfoSesionLive();
+    } else if (msg.tipo === "serie_cerrada") {
+        if (msg.serie_id) {
+            const nombre = msg.numero_serie
+                ? `Serie ${msg.numero_serie} de la Sesión ${msg.numero_sesion}`
+                : "La serie";
+            info.innerText = `${nombre} guardada con ${msg.repeticiones} repetición(es). Ver pestaña "4. Resultados".`;
+            cargarAnalisisSerie(msg.serie_id);
+        } else if (msg.repeticiones === 0) {
+            info.innerText = "Serie sin repeticiones: no se guardó (sirve para calibrar o grabar el patrón).";
         }
-        cargarPacientes();   // actualiza contador de sesiones y patrón en la tabla
+        cargarPacientes();   // actualiza contadores de sesiones/series y el patrón en la tabla
+        actualizarInfoSesionLive();
+        refrescarSesionesSiVisible();
+    }
+}
+
+/** Muestra en "3. Medir" la sesión abierta de la persona elegida (o que se creará una). */
+async function actualizarInfoSesionLive() {
+    const caja = document.getElementById("infoSesionLive");
+    if (!caja) return;
+    const pacienteId = idsSeleccionados().paciente_id;
+    if (pacienteId === null) {
+        caja.innerText = "Elija una persona para ver su sesión.";
+        return;
+    }
+    try {
+        const sesiones = await peticionBackendREST(`/pacientes/${pacienteId}/sesiones`);
+        if (idsSeleccionados().paciente_id !== pacienteId) return;   // cambió mientras cargaba
+        const abierta = sesiones.find((x) => x.estado === "abierta");
+        caja.innerText = abierta
+            ? `Sesión ${abierta.numero} abierta · ${abierta.total_series} serie(s)`
+            : "Sin sesión abierta: se creará una al iniciar la serie.";
+    } catch {
+        caja.innerText = "";
     }
 }
 
@@ -992,62 +1043,199 @@ async function eliminarPaciente(pacienteId) {
     seleccionarPacienteEjercicio();
 }
 
-/* ---------------------- Historial de sesiones ---------------------- */
+/* ---------------------- Pestaña "2. Sesiones" ---------------------- */
+// Una sesión agrupa las series de una persona. Numeración por persona:
+// "Sesión 2" = su segunda sesión; "Serie 3" = tercera serie de esa sesión.
 
-async function consultarHistorialPaciente(pacienteId) {
+function pacienteSesionesSeleccionado() {
+    const v = document.getElementById("selectPacienteSesiones").value;
+    return v ? parseInt(v, 10) : null;
+}
+
+/** Desde la tabla de Personas: abre la pestaña Sesiones con esa persona elegida. */
+function irASesionesDe(pacienteId) {
+    document.getElementById("selectPacienteSesiones").value = String(pacienteId);
+    cambiarTab("tabSesiones", true);
+}
+
+function refrescarSesionesSiVisible() {
+    if (!document.getElementById("tabSesiones").classList.contains("hidden")) cargarSesionesPersona();
+}
+
+async function cargarSesionesPersona() {
+    const lista = document.getElementById("listaSesiones");
+    const titulo = document.getElementById("tituloSesiones");
+    let pacienteId = pacienteSesionesSeleccionado();
+    if (pacienteId === null && idsSeleccionados().paciente_id !== null) {
+        pacienteId = idsSeleccionados().paciente_id;
+        document.getElementById("selectPacienteSesiones").value = String(pacienteId);
+    }
+    if (pacienteId === null) {
+        titulo.innerText = "Sesiones";
+        lista.innerHTML = `<p class="card-subtitle">Elija una persona.</p>`;
+        return;
+    }
     const p = pacientesBD.find((x) => x.id === pacienteId);
-    document.getElementById("historialTitulo").innerText = `Historial de Sesiones - ${p.nombre}`;
-    document.getElementById("historialBody").innerHTML = `<tr><td colspan="6">Cargando...</td></tr>`;
-    document.getElementById("modalHistorial").classList.remove("hidden");
+    titulo.innerText = `Sesiones de ${p ? p.nombre : "la persona"}`;
+    lista.innerHTML = `<p class="card-subtitle">Cargando...</p>`;
 
     let sesiones;
     try {
         sesiones = await peticionConAviso(`/pacientes/${pacienteId}/sesiones`);
     } catch {
+        lista.innerHTML = "";
         return;
     }
-    const tbody = document.getElementById("historialBody");
+    if (pacienteSesionesSeleccionado() !== pacienteId) return;   // cambió mientras cargaba
     if (sesiones.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="6" class="table-subtext">Este paciente aún no tiene sesiones.</td></tr>`;
+        lista.innerHTML = `<p class="card-subtitle">Todavía no tiene sesiones. Cree una a la izquierda,
+            o simplemente inicie una serie en "3. Medir" y se creará sola.</p>`;
         return;
     }
-    tbody.innerHTML = sesiones.map((s) => `
-        <tr>
-            <td>${formatearFecha(s.fecha_hora)}</td>
-            <td>${s.ejercicio ? escaparHTML(s.ejercicio) : "Sin patrón"}</td>
-            <td>${s.total_reps}</td>
-            <td>${s.reps_con_alerta > 0 ? `<span class="text-red">${s.reps_con_alerta}</span>` : "0"}</td>
-            <td>${s.tut_promedio !== null ? `${s.tut_promedio} s` : "--"}</td>
-            <td class="table-actions">
-                <button class="btn-link text-emerald" onclick="abrirSesionDesdeHistorial(${s.id})">Ver Análisis</button>
-                <button class="btn-link text-red" onclick="eliminarSesion(${s.id}, ${pacienteId})">Eliminar</button>
-            </td>
-        </tr>`).join("");
+    lista.innerHTML = sesiones.map((se) => renderizarSesion(se, pacienteId)).join("");
 }
 
-function cerrarModalHistorial() {
-    document.getElementById("modalHistorial").classList.add("hidden");
+function renderizarSesion(se, pacienteId) {
+    const abierta = se.estado === "abierta";
+    const rango = se.fecha_fin ? `${formatearFecha(se.fecha_inicio)} → ${formatearHora(se.fecha_fin)}` : formatearFecha(se.fecha_inicio);
+    const series = se.series.length === 0
+        ? `<p class="card-subtitle">Sin series todavía${abierta ? ": las que haga en \"3. Medir\" quedarán aquí." : "."}</p>`
+        : `<table class="data-table tabla-series">
+            <thead><tr><th>Serie</th><th>Hora</th><th>Ejercicio</th><th>Reps</th><th>Sin alerta</th><th>TUT prom.</th><th></th></tr></thead>
+            <tbody>${se.series.map((sr) => `
+                <tr>
+                    <td><strong>Serie ${sr.numero}</strong></td>
+                    <td>${formatearHora(sr.fecha_hora)}</td>
+                    <td>${escaparHTML(sr.ejercicio || "--")}</td>
+                    <td>${sr.total_reps}</td>
+                    <td class="${sr.reps_sin_alerta < sr.total_reps ? "text-amber" : "text-emerald"}">${sr.reps_sin_alerta}</td>
+                    <td>${sr.tut_promedio !== null ? `${sr.tut_promedio} s` : "--"}</td>
+                    <td class="table-actions">
+                        <button class="btn-link text-emerald" onclick="abrirSerie(${sr.id})">Ver</button>
+                        <button class="btn-link text-red" onclick="eliminarSerie(${sr.id})">Eliminar</button>
+                    </td>
+                </tr>`).join("")}
+            </tbody>
+          </table>`;
+    return `
+        <div class="sesion-item ${abierta ? "sesion-abierta" : ""}">
+            <div class="sesion-cabecera">
+                <div>
+                    <div class="sesion-titulo">
+                        <strong>Sesión ${se.numero}</strong>
+                        <span class="badge ${abierta ? "badge-online" : "badge-neutral"}">${abierta ? "Abierta" : "Cerrada"}</span>
+                    </div>
+                    <span class="table-subtext">${rango} · ${se.total_series} serie(s) · ${se.total_reps} rep(s), ${se.reps_sin_alerta} sin alerta</span>
+                </div>
+                <div class="button-group">
+                    ${abierta ? `<button class="btn btn-emerald btn-sm" onclick="medirEnSesion(${pacienteId})">Ir a medir</button>` : ""}
+                    <button class="btn btn-secondary btn-sm" onclick="cambiarEstadoSesion(${se.id}, '${abierta ? "cerrada" : "abierta"}')">${abierta ? "Finalizar" : "Reabrir"}</button>
+                    <button class="btn-link" onclick="editarNotasSesion(${se.id})">Notas</button>
+                    <button class="btn-link text-red" onclick="eliminarSesion(${se.id})">Eliminar</button>
+                </div>
+            </div>
+            ${se.observaciones ? `<p class="sesion-notas">${escaparHTML(se.observaciones)}</p>` : ""}
+            ${series}
+        </div>`;
 }
 
-async function abrirSesionDesdeHistorial(sesionId) {
-    await cargarAnalisisSesion(sesionId);
-    cerrarModalHistorial();
-    cambiarTab("tabPostSerie");
+function formatearHora(iso) {
+    if (!iso) return "--";
+    const conZona = /[zZ]|[+-]\d{2}:?\d{2}$/.test(iso) ? iso : `${iso}Z`;
+    return new Date(conZona).toLocaleTimeString("es-CL", { timeZone: "America/Santiago", hour: "2-digit", minute: "2-digit" });
 }
 
-async function eliminarSesion(sesionId, pacienteId) {
-    if (!confirm("¿Eliminar esta sesión y todas sus repeticiones?")) return;
+async function crearSesion() {
+    const pacienteId = pacienteSesionesSeleccionado();
+    if (pacienteId === null) {
+        alert("Elija una persona.");
+        return;
+    }
+    if (serieRealActiva) {
+        alert("Detenga la serie actual antes de crear una sesión nueva.");
+        return;
+    }
+    const notas = document.getElementById("notasNuevaSesion").value;
+    try {
+        await peticionConAviso("/sesiones", "POST", { paciente_id: pacienteId, observaciones: notas });
+    } catch {
+        return;
+    }
+    document.getElementById("notasNuevaSesion").value = "";
+    await cargarPacientes();
+    await cargarSesionesPersona();
+    actualizarInfoSesionLive();
+}
+
+/** Lleva a "3. Medir" con la persona elegida (sus series quedarán en su sesión abierta). */
+function medirEnSesion(pacienteId) {
+    if (serieRealActiva && idsSeleccionados().paciente_id !== pacienteId) {
+        alert("Detenga la serie actual antes de cambiar de persona.");
+        return;
+    }
+    document.getElementById("selectPacienteLive").value = String(pacienteId);
+    seleccionarPacienteEjercicio();
+    cambiarTab("tabLive");
+}
+
+async function cambiarEstadoSesion(sesionId, estado) {
+    if (estado === "cerrada" && serieRealActiva) {
+        alert("Detenga la serie actual antes de finalizar la sesión.");
+        return;
+    }
+    try {
+        await peticionConAviso(`/sesiones/${sesionId}`, "PUT", { estado });
+    } catch {
+        return;
+    }
+    await cargarSesionesPersona();
+    actualizarInfoSesionLive();
+}
+
+async function editarNotasSesion(sesionId) {
+    const actual = (await peticionBackendREST(`/sesiones/${sesionId}`)).observaciones || "";
+    const notas = prompt("Notas de la sesión:", actual);
+    if (notas === null) return;
+    try {
+        await peticionConAviso(`/sesiones/${sesionId}`, "PUT", { observaciones: notas });
+    } catch {
+        return;
+    }
+    cargarSesionesPersona();
+}
+
+async function eliminarSesion(sesionId) {
+    if (!confirm("¿Eliminar esta sesión con todas sus series y repeticiones?")) return;
     try {
         await peticionConAviso(`/sesiones/${sesionId}`, "DELETE");
     } catch {
         return;
     }
-    if (sesionPostSerie && sesionPostSerie.id === sesionId) {
-        sesionPostSerie = null;
+    if (sesionPostSerie && sesionPostSerie.sesion_id === sesionId) {
         mostrarAnalisisSesion(null);
     }
     await cargarPacientes();
-    consultarHistorialPaciente(pacienteId);
+    await cargarSesionesPersona();
+    actualizarInfoSesionLive();
+}
+
+async function abrirSerie(serieId) {
+    await cargarAnalisisSerie(serieId);
+    cambiarTab("tabPostSerie");
+}
+
+async function eliminarSerie(serieId) {
+    if (!confirm("¿Eliminar esta serie y sus repeticiones?")) return;
+    try {
+        await peticionConAviso(`/series/${serieId}`, "DELETE");
+    } catch {
+        return;
+    }
+    if (sesionPostSerie && sesionPostSerie.id === serieId) {
+        mostrarAnalisisSesion(null);
+    }
+    await cargarPacientes();
+    await cargarSesionesPersona();
 }
 
 /* ---------------------- Patrón del paciente (RF4) ---------------------- */
@@ -1070,7 +1258,7 @@ async function verPatronPaciente(pacienteId) {
         sub.innerText = `Ejercicio: ${ejercicio ? ejercicio.nombre : "--"} | Peak de referencia: ${patronEnModal.angulo_principal_ref}°${incl} (forma de la curva ilustrativa)`;
         document.getElementById("patronTolInput").value = patronEnModal.umbral_tolerancia;
     } else {
-        sub.innerText = `Ejercicio: ${ejercicio ? ejercicio.nombre : "--"} | Sin patrón grabado: use "Grabar Repetición Patrón" en la pestaña 2. Medir.`;
+        sub.innerText = `Ejercicio: ${ejercicio ? ejercicio.nombre : "--"} | Sin patrón grabado: use "Grabar Repetición Patrón" en la pestaña 3. Medir.`;
     }
     document.getElementById("modalPatron").classList.remove("hidden");
 
@@ -1114,7 +1302,7 @@ function cerrarModalPatron() {
 function solicitarRegrabacionPatron() {
     cerrarModalPatron();
     cambiarTab("tabLive");
-    alert("Inicie la serie, calibre y presione 'Grabar Repetición Patrón'. El patrón anterior queda en el historial (inactivo).");
+    alert("Inicie la serie, calibre y presione 'Grabar Repetición Patrón'. El patrón anterior queda guardado como inactivo.");
 }
 
 async function guardarHolguraPatron() {
@@ -1135,11 +1323,11 @@ async function guardarHolguraPatron() {
 
 /* ---------------------- Análisis Post-Serie (RF6 / RF7) ---------------------- */
 
-async function cargarAnalisisSesion(sesionId) {
+async function cargarAnalisisSerie(serieId) {
     try {
-        mostrarAnalisisSesion(await peticionBackendREST(`/sesiones/${sesionId}`));
+        mostrarAnalisisSesion(await peticionBackendREST(`/series/${serieId}`));
     } catch (err) {
-        console.warn("No se pudo cargar la sesión", err);
+        console.warn("No se pudo cargar la serie", err);
     }
 }
 
@@ -1165,7 +1353,7 @@ function mostrarAnalisisSesion(sesion) {
     const grid = document.getElementById("repsGrid");
 
     if (!sesion) {
-        subtitulo.innerText = "Aún no hay una serie cargada. Termine una serie o abra una desde el Historial del paciente.";
+        subtitulo.innerText = "Aún no hay una serie cargada. Termine una serie o abra una desde la pestaña 2. Sesiones.";
         grid.innerHTML = "";
         chartTut.data.labels = [];
         chartTut.data.datasets[0].data = [];
@@ -1178,11 +1366,11 @@ function mostrarAnalisisSesion(sesion) {
     const reps = sesion.repeticiones;
     const etq = etiquetasNodos(sesion);
     subtitulo.innerHTML = `Paciente: <strong class="text-emerald">${escaparHTML(sesion.paciente)}</strong> |
-        Ejercicio: ${escaparHTML(sesion.ejercicio || "Sin patrón")} | Fecha: ${formatearFecha(sesion.fecha_hora)} | Sesión #${sesion.id}
+        ${nombreSerie(sesion)} | Ejercicio: ${escaparHTML(sesion.ejercicio || "Sin patrón")} | Fecha: ${formatearFecha(sesion.fecha_hora)}
         ${sesion.angulo_principal_ref !== null ? ` | Patrón: ${sesion.angulo_principal_ref}° ±${sesion.umbral_tolerancia}°` : ""}`;
 
     grid.innerHTML = reps.length === 0
-        ? `<p class="card-subtitle">Esta sesión no tiene repeticiones registradas.</p>`
+        ? `<p class="card-subtitle">Esta serie no tiene repeticiones registradas.</p>`
         : reps.map((r) => {
             const falla = r.tuvo_alerta;
             const desv = r.desviacion_patron !== null ? ` | Desviación vs patrón: ${r.desviacion_patron}°` : "";
@@ -1218,18 +1406,24 @@ function mostrarAnalisisSesion(sesion) {
     }
 }
 
+/** "Sesión 2 · Serie 3" (numeración por persona). */
+function nombreSerie(serie) {
+    if (!serie || !serie.numero_serie) return "Serie";
+    return serie.numero_sesion ? `Sesión ${serie.numero_sesion} · Serie ${serie.numero_serie}` : `Serie ${serie.numero_serie}`;
+}
+
 function exportarCSV() {
     if (!sesionPostSerie || sesionPostSerie.repeticiones.length === 0) {
-        alert("No hay una sesión con repeticiones cargada para exportar.");
+        alert("No hay una serie con repeticiones cargada para exportar.");
         return;
     }
     const s = sesionPostSerie;
     const fecha = (s.fecha_hora || "").slice(0, 10);
     const etq = etiquetasNodos(s);
-    const filas = [["ID_Sesion", "Fecha", "Paciente", "RUT", "Ejercicio", "Repeticion", "TUT_s",
+    const filas = [["Sesion", "Serie", "Fecha", "Paciente", "RUT", "Ejercicio", "Repeticion", "TUT_s",
         `${etq.nodo1} max (deg)`, "Desviacion_Patron_deg", `${etq.nodo2} max (deg)`, "Alerta", "Motivo"]];
     s.repeticiones.forEach((r) => {
-        filas.push([s.id, fecha, s.paciente, s.rut, s.ejercicio || "", r.num_repeticion, r.tiempo_bajo_tension,
+        filas.push([s.numero_sesion ?? "", s.numero_serie ?? "", fecha, s.paciente, s.rut, s.ejercicio || "", r.num_repeticion, r.tiempo_bajo_tension,
             r.angulo_principal_max, r.desviacion_patron ?? "", r.inclinacion_postural_max ?? "",
             r.tuvo_alerta ? "Si" : "No", r.motivo_alerta || ""]);
     });
@@ -1238,7 +1432,7 @@ function exportarCSV() {
     const blob = new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" });
     const enlace = document.createElement("a");
     enlace.href = URL.createObjectURL(blob);
-    enlace.download = `sesion_${s.id}_${s.paciente.replace(/\s+/g, "_")}.csv`;
+    enlace.download = `${s.paciente.replace(/\s+/g, "_")}_sesion${s.numero_sesion ?? ""}_serie${s.numero_serie ?? s.id}.csv`;
     document.body.appendChild(enlace);
     enlace.click();
     document.body.removeChild(enlace);
@@ -1247,11 +1441,11 @@ function exportarCSV() {
 function abrirModalReporte() {
     const s = sesionPostSerie;
     if (!s) {
-        alert("Primero cargue una sesión (termine una serie o ábrala desde el Historial).");
+        alert("Primero cargue una serie (termínela o ábrala desde la pestaña 2. Sesiones).");
         return;
     }
     document.getElementById("reporteFecha").innerText = formatearFecha(s.fecha_hora);
-    document.getElementById("reporteSesionId").innerText = `#${s.id}`;
+    document.getElementById("reporteSesionId").innerText = nombreSerie(s);
     document.getElementById("reportePaciente").innerText = s.paciente;
     document.getElementById("reporteRut").innerText = s.rut;
     document.getElementById("reporteEjercicio").innerText = s.ejercicio || "Sin patrón";

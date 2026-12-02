@@ -22,7 +22,7 @@ VERTICAL = (0.0, 0.0, 1.0)   # referencia antes de calibrar: inclinación respec
 
 clientes = set()          # navegadores conectados
 angulo_patron = 85.0      # se actualizará automáticamente al grabar el patrón
-inclinacion_patron = None # máximo del Nodo 2 en la repetición patrón (None = sin referencia)
+inclinacion_patron = None # inclinación más extrema del Nodo 2 en el patrón, con signo (None = sin referencia)
 ENVIAR_CADA = 5           # 100 Hz / 5 = 20 Hz hacia el navegador
 
 UDP_BROADCAST_IP = "192.168.137.255"
@@ -64,7 +64,9 @@ repeticiones_serie = []
 paciente_id_actual = None   # lo elige el kinesiólogo en la web
 ejercicio_id_actual = None
 patron_id_actual = None     # patrón activo cargado desde la BD
-sesion_id_actual = None     # se crea al presionar "Iniciar Serie"
+sesion_id_actual = None     # sesión abierta de la persona (se crea sola si no tiene)
+numero_sesion_actual = None # número de esa sesión para la persona (Sesión 1, 2, ...)
+inicio_serie = 0.0          # cuándo se presionó "Iniciar Serie" (fecha de la serie)
 num_repeticion = 0
 rep_inicio = 0.0            # momento en que empezó la repetición (para el TUT)
 rep_tuvo_exceso = False
@@ -120,6 +122,20 @@ def angulo_madgwick_con_signo(info, nodo):
     giro_y = g_ref[2] * g_ahora[0] - g_ref[0] * g_ahora[2]
     signo_nodo = -1.0 if nodo == 1 else 1.0
     return signo_nodo * math.copysign(magnitud, giro_y if abs(giro_y) > 1e-6 else signo_nodo)
+
+
+def mas_extremo(actual: float, nuevo: float) -> float:
+    """Se queda con el ángulo más alejado de 0°, conservando el signo
+    (positivo = hacia adelante, negativo = hacia atrás)."""
+    return nuevo if abs(nuevo) > abs(actual) else actual
+
+
+def rango_permitido_nodo2(referencia: float, tolerancia: float):
+    """El Nodo 2 parte en 0° (postura calibrada) y en el patrón llegó hasta 'referencia'.
+    Se permite todo lo que hay entre 0° y la referencia, más la tolerancia hacia ambos lados.
+    Ej. curl (patrón 2°, tol 10°): de -10° a 12° -> inclinarse hacia atrás para trampear alerta.
+    Ej. sentadilla (patrón 30°, tol 10°): de -10° a 40°."""
+    return min(0.0, referencia) - tolerancia, max(0.0, referencia) + tolerancia
 
 
 def calcular_inclinacion_3d(ax: int, ay: int, az: int) -> float:
@@ -287,8 +303,6 @@ async def guardar_patron_bd(angulo_ref, inclinacion_ref, tolerancia):
     if patron:
         patron_id_actual = patron["id"]
         print(f"[BD] Patrón #{patron_id_actual} guardado en PostgreSQL")
-        if sesion_id_actual is not None:
-            await en_hilo(db.asignar_patron_a_sesion, sesion_id_actual, patron_id_actual)
 
 
 tarea_tolerancia = None
@@ -337,7 +351,7 @@ def registrar_repeticion_en_memoria(ahora, pico, incompleta):
 async def manejar_web(websocket):
     """Atiende la conexión WebSocket y recibe órdenes desde la web."""
     global tolerancia_actual, paciente_id_actual, ejercicio_id_actual
-    global sesion_id_actual, num_repeticion, alerta_incompleta_hasta
+    global sesion_id_actual, numero_sesion_actual, inicio_serie, num_repeticion, alerta_incompleta_hasta
     clientes.add(websocket)
     print("Página web conectada")
     try:
@@ -362,54 +376,72 @@ async def manejar_web(websocket):
                     num_repeticion = 0
                     repeticiones_serie.clear()
                     alerta_incompleta_hasta = 0.0
+                    inicio_serie = time.time()
                     await enviar_comando_udp("START")   # despierta nodos y resetea en_movimiento
                     if "paciente_id" in datos_msg:
                         paciente_id_actual = datos_msg.get("paciente_id")
                         ejercicio_id_actual = datos_msg.get("ejercicio_id")
                         await cargar_patron_desde_bd()
-                    sesion_id_actual = None
+                    # La SERIE recién se guarda al detener (y solo si tuvo repeticiones).
+                    # Aquí solo se asegura la SESIÓN: la abierta de la persona o una nueva.
+                    sesion_id_actual = numero_sesion_actual = None
                     if paciente_id_actual is not None:
-                        sesion_id_actual = await en_hilo(db.crear_sesion, paciente_id_actual, patron_id_actual)
+                        sesion = await en_hilo(db.obtener_o_crear_sesion_abierta, paciente_id_actual)
+                        if sesion:
+                            sesion_id_actual = sesion["id"]
+                            numero_sesion_actual = sesion["numero"]
                     if sesion_id_actual:
-                        print(f"[BD] Sesión #{sesion_id_actual} creada para el paciente {paciente_id_actual}")
+                        print(f"[BD] Serie dentro de la sesión {numero_sesion_actual} "
+                              f"(id {sesion_id_actual}) del paciente {paciente_id_actual}")
                     else:
                         print("[BD] La serie corre SIN guardar (no hay paciente o no hay conexión a la BD)")
                     websockets.broadcast(clientes, json.dumps({
-                        "tipo": "sesion_iniciada",
+                        "tipo": "serie_iniciada",
                         "sesion_id": sesion_id_actual,
-                        "guardando": sesion_id_actual is not None,
+                        "numero_sesion": numero_sesion_actual,
+                        "guardando": paciente_id_actual is not None,
                         "repeticiones": 0
                     }))
 
                 elif accion == "STOP":
                     await enviar_comando_udp("STOP")
-                    sesion_cerrada = sesion_id_actual
-                    sesion_id_actual = None
                     total_reps = num_repeticion
                     reps_a_guardar = list(repeticiones_serie)
                     repeticiones_serie.clear()
+                    duracion = max(0.0, time.time() - inicio_serie) if inicio_serie else 0.0
 
-                    # Respaldo: si hubo paciente pero falló crear sesión al inicio, reintenta al cerrar
-                    if sesion_cerrada is None and paciente_id_actual is not None and reps_a_guardar:
-                        sesion_cerrada = await en_hilo(db.crear_sesion, paciente_id_actual, patron_id_actual)
-
+                    serie_id = None
+                    numeros = None
                     guardadas = False
-                    if sesion_cerrada is not None and reps_a_guardar:
+                    if paciente_id_actual is not None and reps_a_guardar:
+                        # Respaldo: si al iniciar no se pudo abrir la sesión, se reintenta ahora
+                        if sesion_id_actual is None:
+                            sesion = await en_hilo(db.obtener_o_crear_sesion_abierta, paciente_id_actual)
+                            sesion_id_actual = sesion["id"] if sesion else None
+                        serie_id = await en_hilo(db.crear_serie, sesion_id_actual, paciente_id_actual,
+                                                 patron_id_actual, ejercicio_id_actual, duracion)
+                    if serie_id is not None:
                         for rep in reps_a_guardar:
-                            rep["sesion_id"] = sesion_cerrada
+                            rep["serie_id"] = serie_id
                         pendientes = await en_hilo(db.guardar_repeticiones_lote_con_respaldo, reps_a_guardar)
                         guardadas = (pendientes == 0)
-                        print(f"[BD] Sesión #{sesion_cerrada} cerrada: {len(reps_a_guardar)} rep(s) guardadas "
+                        numeros = await en_hilo(db.numeros_de_serie, serie_id)
+                        etiqueta = (f"Serie {numeros['numero_serie']} de la sesión {numeros['numero_sesion']}"
+                                    if numeros else f"Serie id {serie_id}")
+                        print(f"[BD] {etiqueta} guardada: {len(reps_a_guardar)} rep(s) "
                               f"(pendientes en cola: {pendientes})")
-                    elif sesion_cerrada is not None:
-                        print(f"[BD] Sesión #{sesion_cerrada} cerrada con 0 repeticiones.")
+                    elif paciente_id_actual is not None:
+                        print("[BD] Serie con 0 repeticiones: no se guarda (calibración / patrón).")
 
                     if tareas_bd:
                         await asyncio.wait(list(tareas_bd), timeout=5)
 
                     websockets.broadcast(clientes, json.dumps({
-                        "tipo": "sesion_cerrada",
-                        "sesion_id": sesion_cerrada,
+                        "tipo": "serie_cerrada",
+                        "serie_id": serie_id,
+                        "sesion_id": numeros["sesion_id"] if numeros else sesion_id_actual,
+                        "numero_serie": numeros["numero_serie"] if numeros else None,
+                        "numero_sesion": numeros["numero_sesion"] if numeros else numero_sesion_actual,
                         "repeticiones": total_reps,
                         "guardadas": guardadas
                     }))
@@ -591,7 +623,7 @@ async def recibir_udp():
             estado_eval = "GRABANDO"
             if angulo_final > pico_patron_actual:
                 pico_patron_actual = angulo_final
-            pico_nodo2_patron = max(pico_nodo2_patron, ang_nodo2)
+            pico_nodo2_patron = mas_extremo(pico_nodo2_patron, ang_nodo2)
             mensaje_eval = f"Grabando patrón... Máximo actual: {pico_patron_actual:.1f}° (Vuelve a 0° para guardar)"
 
             if pico_patron_actual > 30.0 and angulo_final < 15.0:
@@ -613,9 +645,11 @@ async def recibir_udp():
             # Umbral para considerar que empezó una repetición: 30° en movimientos amplios,
             # pero proporcional al patrón en ejercicios de poco recorrido (nunca bajo 20°)
             umbral_inicio = max(UMBRAL_SUBIDA + 5.0, min(UMBRAL_BAJADA, 0.4 * angulo_patron))
-            # Nodo 2: alerta si se inclina más que en el patrón + la misma tolerancia
-            limite_nodo2 = (inclinacion_patron + tolerancia_actual) if inclinacion_patron is not None else None
-            exceso_nodo2 = limite_nodo2 is not None and n2_activo and ang_nodo2 > limite_nodo2
+            # Nodo 2: alerta si sale del rango del patrón (+ tolerancia), hacia adelante O hacia atrás
+            exceso_nodo2 = False
+            if inclinacion_patron is not None and n2_activo:
+                nodo2_min, nodo2_max = rango_permitido_nodo2(inclinacion_patron, tolerancia_actual)
+                exceso_nodo2 = ang_nodo2 > nodo2_max or ang_nodo2 < nodo2_min
 
             # Solo contamos ciclos mientras la serie esté activa (START -> STOP)
             if serie_activa:
@@ -629,7 +663,7 @@ async def recibir_udp():
                         rep_max_nodo2 = 0.0
                     if angulo_final > pico_repeticion_actual:
                         pico_repeticion_actual = angulo_final
-                    rep_max_nodo2 = max(rep_max_nodo2, ang_nodo2)
+                    rep_max_nodo2 = mas_extremo(rep_max_nodo2, ang_nodo2)
                     if exceso_nodo2:
                         rep_tuvo_tronco = True
                     # Rango incompleto EN EL MOMENTO: empezó a volver sin haber llegado a la meta
@@ -656,8 +690,9 @@ async def recibir_udp():
                 mensaje_eval = f"¡Exceso de rango! {angulo_final:.1f}° supera el máximo de {limite_max:.1f}°."
             elif serie_activa and exceso_nodo2:
                 estado_eval = "TRONCO"
-                mensaje_eval = (f"Nodo 2 en {ang_nodo2:.1f}°: supera el máximo de {limite_nodo2:.1f}° "
-                                f"(patrón {inclinacion_patron:.1f}° ± {tolerancia_actual:.0f}°).")
+                sentido = "hacia adelante" if ang_nodo2 > nodo2_max else "hacia atrás"
+                mensaje_eval = (f"Nodo 2 inclinado {sentido}: {ang_nodo2:.1f}° fuera del rango permitido "
+                                f"({nodo2_min:.1f}° a {nodo2_max:.1f}°, patrón {inclinacion_patron:.1f}° ± {tolerancia_actual:.0f}°).")
             elif ahora < alerta_incompleta_hasta:
                 estado_eval = "INCOMPLETO"
                 mensaje_eval = f"¡Rango incompleto! Llegaste a {ultimo_pico_fallido:.1f}° (Meta mín: {limite_min:.1f}°)."

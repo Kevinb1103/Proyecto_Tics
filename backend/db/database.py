@@ -76,13 +76,11 @@ def ejecutar(sql, params=()):
 # =============================================================================
 
 def listar_ejercicios():
-    """Ejercicios con cuántos patrones y sesiones los usan (para saber si se pueden borrar)."""
+    """Ejercicios con cuántos patrones y series los usan (para saber si se pueden borrar)."""
     return consultar("""
         SELECT e.*,
                (SELECT COUNT(*) FROM patrones pa WHERE pa.ejercicio_id = e.id) AS total_patrones,
-               (SELECT COUNT(*) FROM sesiones s
-                  JOIN patrones pa ON pa.id = s.patron_id
-                 WHERE pa.ejercicio_id = e.id) AS total_sesiones
+               (SELECT COUNT(*) FROM series s WHERE s.ejercicio_id = e.id) AS total_series
         FROM ejercicios e
         ORDER BY e.id
     """)
@@ -137,7 +135,8 @@ def listar_pacientes():
                pa.angulo_principal_ref,
                pa.umbral_tolerancia,
                e.nombre             AS ejercicio_patron,
-               (SELECT COUNT(*) FROM sesiones s WHERE s.paciente_id = p.id) AS total_sesiones
+               (SELECT COUNT(*) FROM sesiones se WHERE se.paciente_id = p.id) AS total_sesiones,
+               (SELECT COUNT(*) FROM series s WHERE s.paciente_id = p.id) AS total_series
         FROM pacientes p
         LEFT JOIN LATERAL (
             SELECT * FROM patrones
@@ -192,8 +191,9 @@ def eliminar_paciente(paciente_id):
     con = conectar()
     try:
         with con.cursor() as cur:
-            cur.execute("""DELETE FROM repeticiones WHERE sesion_id IN
-                           (SELECT id FROM sesiones WHERE paciente_id = %s)""", (paciente_id,))
+            cur.execute("""DELETE FROM repeticiones WHERE serie_id IN
+                           (SELECT id FROM series WHERE paciente_id = %s)""", (paciente_id,))
+            cur.execute("DELETE FROM series WHERE paciente_id = %s", (paciente_id,))
             cur.execute("DELETE FROM sesiones WHERE paciente_id = %s", (paciente_id,))
             cur.execute("DELETE FROM patrones WHERE paciente_id = %s", (paciente_id,))
             cur.execute("DELETE FROM pacientes WHERE id = %s", (paciente_id,))
@@ -249,32 +249,158 @@ def actualizar_tolerancia_patron(patron_id, tolerancia):
 
 
 # =============================================================================
-# SESIONES
+# SESIONES (agrupan las series de una persona) y SERIES (Iniciar -> Detener)
+#
+# La numeración que ve el usuario es POR PERSONA y se calcula al consultar:
+#   "Sesión 2" = segunda sesión de esa persona;  "Serie 3" = tercera serie de esa sesión.
+# Los id de la base no cambian (y no se muestran).
 # =============================================================================
 
-def crear_sesion(paciente_id, patron_id=None, observaciones=None):
-    fila = ejecutar("""
-        INSERT INTO sesiones (paciente_id, patron_id, fecha_hora, observaciones)
-        VALUES (%s, %s, NOW(), %s)
-        RETURNING id
-    """, (paciente_id, patron_id, observaciones))
-    return fila["id"]
+# Número de cada sesión dentro de su persona (subconsulta reutilizable)
+_SESIONES_NUMERADAS = """
+    SELECT se.*,
+           ROW_NUMBER() OVER (PARTITION BY se.paciente_id ORDER BY se.fecha_inicio, se.id) AS numero
+    FROM sesiones se
+"""
+
+# Número de cada serie dentro de su sesión
+_SERIES_NUMERADAS = """
+    SELECT s.*,
+           ROW_NUMBER() OVER (PARTITION BY s.sesion_id ORDER BY s.fecha_hora, s.id) AS numero
+    FROM series s
+"""
 
 
-def asignar_patron_a_sesion(sesion_id, patron_id):
-    return ejecutar("UPDATE sesiones SET patron_id = %s WHERE id = %s", (patron_id, sesion_id))
+def crear_sesion(paciente_id, observaciones=None):
+    """Abre una sesión nueva para la persona. Si tenía otra abierta, se cierra
+    (cada persona tiene a lo más una sesión abierta)."""
+    con = conectar()
+    try:
+        with con.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute("""UPDATE sesiones SET estado = 'cerrada', fecha_fin = NOW()
+                           WHERE paciente_id = %s AND estado = 'abierta'""", (paciente_id,))
+            cur.execute("""INSERT INTO sesiones (paciente_id, observaciones)
+                           VALUES (%s, %s) RETURNING id""", (paciente_id, observaciones))
+            sesion_id = cur.fetchone()["id"]
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+    return obtener_sesion(sesion_id)
 
 
-def actualizar_observaciones_sesion(sesion_id, observaciones):
-    return ejecutar("UPDATE sesiones SET observaciones = %s WHERE id = %s RETURNING *",
-                    (observaciones, sesion_id))
+def obtener_sesion(sesion_id):
+    """Sesión con su número por persona y un resumen de sus series."""
+    return consultar(f"""
+        SELECT se.id, se.paciente_id, se.numero, se.fecha_inicio, se.fecha_fin,
+               se.observaciones, se.estado,
+               p.nombre AS paciente,
+               COUNT(DISTINCT s.id)::INTEGER AS total_series,
+               COUNT(r.id)::INTEGER AS total_reps,
+               COUNT(r.id) FILTER (WHERE r.tuvo_alerta IS NOT TRUE)::INTEGER AS reps_sin_alerta
+        FROM ({_SESIONES_NUMERADAS}) se
+        JOIN pacientes p ON p.id = se.paciente_id
+        LEFT JOIN series s       ON s.sesion_id = se.id
+        LEFT JOIN repeticiones r ON r.serie_id = s.id
+        WHERE se.id = %s
+        GROUP BY se.id, se.paciente_id, se.numero, se.fecha_inicio, se.fecha_fin,
+                 se.observaciones, se.estado, p.nombre
+    """, (sesion_id,), uno=True)
+
+
+def sesion_abierta(paciente_id):
+    """Id de la sesión abierta de la persona, o None."""
+    fila = consultar("""SELECT id FROM sesiones WHERE paciente_id = %s AND estado = 'abierta'
+                        ORDER BY fecha_inicio DESC, id DESC LIMIT 1""", (paciente_id,), uno=True)
+    return fila["id"] if fila else None
+
+
+def obtener_o_crear_sesion_abierta(paciente_id):
+    """Al iniciar una serie: usa la sesión abierta de la persona o crea una automáticamente."""
+    sesion_id = sesion_abierta(paciente_id)
+    if sesion_id is not None:
+        return obtener_sesion(sesion_id)
+    return crear_sesion(paciente_id, None)
+
+
+def listar_sesiones(paciente_id):
+    """Sesiones de una persona (la más reciente primero), cada una con sus series numeradas."""
+    sesiones = consultar(f"""
+        SELECT se.id, se.numero, se.fecha_inicio, se.fecha_fin, se.observaciones, se.estado,
+               COUNT(DISTINCT s.id)::INTEGER AS total_series,
+               COUNT(r.id)::INTEGER AS total_reps,
+               COUNT(r.id) FILTER (WHERE r.tuvo_alerta IS NOT TRUE)::INTEGER AS reps_sin_alerta
+        FROM ({_SESIONES_NUMERADAS}) se
+        LEFT JOIN series s       ON s.sesion_id = se.id
+        LEFT JOIN repeticiones r ON r.serie_id = s.id
+        WHERE se.paciente_id = %s
+        GROUP BY se.id, se.numero, se.fecha_inicio, se.fecha_fin, se.observaciones, se.estado
+        ORDER BY se.fecha_inicio DESC, se.id DESC
+    """, (paciente_id,))
+    if not sesiones:
+        return []
+    series = consultar(f"""
+        SELECT s.id, s.sesion_id, s.numero, s.fecha_hora,
+               e.nombre AS ejercicio,
+               COUNT(r.id)::INTEGER AS total_reps,
+               COUNT(r.id) FILTER (WHERE r.tuvo_alerta IS NOT TRUE)::INTEGER AS reps_sin_alerta,
+               ROUND(AVG(r.tiempo_bajo_tension)::numeric, 2) AS tut_promedio
+        FROM ({_SERIES_NUMERADAS}) s
+        LEFT JOIN patrones pa    ON pa.id = s.patron_id
+        LEFT JOIN ejercicios e   ON e.id = COALESCE(s.ejercicio_id, pa.ejercicio_id)
+        LEFT JOIN repeticiones r ON r.serie_id = s.id
+        WHERE s.paciente_id = %s
+        GROUP BY s.id, s.sesion_id, s.numero, s.fecha_hora, e.nombre
+        ORDER BY s.fecha_hora, s.id
+    """, (paciente_id,))
+    por_sesion = {}
+    for serie in series:
+        por_sesion.setdefault(serie["sesion_id"], []).append(serie)
+    for sesion in sesiones:
+        sesion["series"] = por_sesion.get(sesion["id"], [])
+    return sesiones
+
+
+def actualizar_sesion(sesion_id, observaciones=None, estado=None):
+    """Cambia las notas y/o el estado. Reabrir una sesión cierra la otra abierta de esa persona."""
+    con = conectar()
+    try:
+        with con.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute("SELECT paciente_id FROM sesiones WHERE id = %s", (sesion_id,))
+            fila = cur.fetchone()
+            if fila is None:
+                return None
+            if observaciones is not None:
+                cur.execute("UPDATE sesiones SET observaciones = %s WHERE id = %s",
+                            (observaciones or None, sesion_id))
+            if estado == "cerrada":
+                cur.execute("""UPDATE sesiones SET estado = 'cerrada', fecha_fin = COALESCE(fecha_fin, NOW())
+                               WHERE id = %s""", (sesion_id,))
+            elif estado == "abierta":
+                cur.execute("""UPDATE sesiones SET estado = 'cerrada', fecha_fin = NOW()
+                               WHERE paciente_id = %s AND estado = 'abierta' AND id <> %s""",
+                            (fila["paciente_id"], sesion_id))
+                cur.execute("UPDATE sesiones SET estado = 'abierta', fecha_fin = NULL WHERE id = %s",
+                            (sesion_id,))
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+    return obtener_sesion(sesion_id)
 
 
 def eliminar_sesion(sesion_id):
+    """Borra la sesión con todas sus series y repeticiones."""
     con = conectar()
     try:
         with con.cursor() as cur:
-            cur.execute("DELETE FROM repeticiones WHERE sesion_id = %s", (sesion_id,))
+            cur.execute("""DELETE FROM repeticiones WHERE serie_id IN
+                           (SELECT id FROM series WHERE sesion_id = %s)""", (sesion_id,))
+            cur.execute("DELETE FROM series WHERE sesion_id = %s", (sesion_id,))
             cur.execute("DELETE FROM sesiones WHERE id = %s", (sesion_id,))
             borrados = cur.rowcount
         con.commit()
@@ -286,59 +412,79 @@ def eliminar_sesion(sesion_id):
     return borrados
 
 
-def listar_sesiones(paciente_id):
-    """Historial de sesiones de un paciente con un resumen de cada una."""
-    return consultar("""
-        SELECT s.id, s.fecha_hora, s.observaciones, s.patron_id,
-               e.nombre AS ejercicio,
-               COUNT(r.id)                          AS total_reps,
-               COUNT(r.id) FILTER (WHERE r.tuvo_alerta) AS reps_con_alerta,
-               ROUND(AVG(r.tiempo_bajo_tension)::numeric, 2) AS tut_promedio
-        FROM sesiones s
-        LEFT JOIN patrones pa   ON pa.id = s.patron_id
-        LEFT JOIN ejercicios e  ON e.id = pa.ejercicio_id
-        LEFT JOIN repeticiones r ON r.sesion_id = s.id
-        WHERE s.paciente_id = %s
-        GROUP BY s.id, e.nombre
-        ORDER BY s.fecha_hora DESC
-    """, (paciente_id,))
+def crear_serie(sesion_id, paciente_id, patron_id=None, ejercicio_id=None, duracion_s=0.0):
+    """Se llama al DETENER y solo si hubo repeticiones. La fecha es la de inicio de la serie."""
+    fila = ejecutar("""
+        INSERT INTO series (sesion_id, paciente_id, patron_id, ejercicio_id, fecha_hora)
+        VALUES (%s, %s, %s, %s, NOW() - make_interval(secs => %s))
+        RETURNING id
+    """, (sesion_id, paciente_id, patron_id, ejercicio_id, float(duracion_s)))
+    return fila["id"]
 
 
-def detalle_sesion(sesion_id):
-    """Sesión + paciente + patrón + todas sus repeticiones (para Análisis Post-Serie)."""
-    sesion = consultar("""
-        SELECT s.id, s.fecha_hora, s.observaciones,
+def numeros_de_serie(serie_id):
+    """{'numero_serie': 3, 'numero_sesion': 2} para mostrar 'Sesión 2 · Serie 3'."""
+    return consultar(f"""
+        SELECT s.numero AS numero_serie, se.numero AS numero_sesion, se.id AS sesion_id
+        FROM ({_SERIES_NUMERADAS}) s
+        LEFT JOIN ({_SESIONES_NUMERADAS}) se ON se.id = s.sesion_id
+        WHERE s.id = %s
+    """, (serie_id,), uno=True)
+
+
+def eliminar_serie(serie_id):
+    con = conectar()
+    try:
+        with con.cursor() as cur:
+            cur.execute("DELETE FROM repeticiones WHERE serie_id = %s", (serie_id,))
+            cur.execute("DELETE FROM series WHERE id = %s", (serie_id,))
+            borrados = cur.rowcount
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+    return borrados
+
+
+def detalle_serie(serie_id):
+    """Serie + persona + patrón + sus repeticiones (para la pestaña Resultados)."""
+    serie = consultar(f"""
+        SELECT s.id, s.fecha_hora, s.observaciones, s.sesion_id,
+               s.numero AS numero_serie, se.numero AS numero_sesion,
                p.id AS paciente_id, p.nombre AS paciente, p.rut,
                pa.angulo_principal_ref, pa.umbral_tolerancia,
                e.nombre AS ejercicio,
                e.etiqueta_angulo_1, e.etiqueta_angulo_2, e.etiqueta_angulo_3
-        FROM sesiones s
+        FROM ({_SERIES_NUMERADAS}) s
+        LEFT JOIN ({_SESIONES_NUMERADAS}) se ON se.id = s.sesion_id
         JOIN pacientes p        ON p.id = s.paciente_id
         LEFT JOIN patrones pa   ON pa.id = s.patron_id
-        LEFT JOIN ejercicios e  ON e.id = pa.ejercicio_id
+        LEFT JOIN ejercicios e  ON e.id = COALESCE(s.ejercicio_id, pa.ejercicio_id)
         WHERE s.id = %s
-    """, (sesion_id,), uno=True)
-    if sesion is None:
+    """, (serie_id,), uno=True)
+    if serie is None:
         return None
-    sesion["repeticiones"] = consultar("""
+    serie["repeticiones"] = consultar("""
         SELECT r.*,
                ROUND(ABS(r.angulo_principal_max - pa.angulo_principal_ref)::numeric, 1) AS desviacion_patron
         FROM repeticiones r
-        JOIN sesiones s       ON s.id = r.sesion_id
+        JOIN series s         ON s.id = r.serie_id
         LEFT JOIN patrones pa ON pa.id = s.patron_id
-        WHERE r.sesion_id = %s
+        WHERE r.serie_id = %s
         ORDER BY r.num_repeticion
-    """, (sesion_id,))
-    return sesion
+    """, (serie_id,))
+    return serie
 
 
-def ultima_sesion_con_datos(paciente_id=None):
-    """Id de la sesión más reciente que tenga al menos una repetición."""
+def ultima_serie_con_datos(paciente_id=None):
+    """Id de la serie más reciente que tenga al menos una repetición."""
     filtro = "WHERE s.paciente_id = %s" if paciente_id else ""
     params = (paciente_id,) if paciente_id else ()
     fila = consultar(f"""
-        SELECT s.id FROM sesiones s
-        JOIN repeticiones r ON r.sesion_id = s.id
+        SELECT s.id FROM series s
+        JOIN repeticiones r ON r.serie_id = s.id
         {filtro}
         ORDER BY s.fecha_hora DESC, s.id DESC
         LIMIT 1
@@ -350,16 +496,16 @@ def ultima_sesion_con_datos(paciente_id=None):
 # REPETICIONES (persistencia por síntesis de eventos - RNF3)
 # =============================================================================
 
-def guardar_repeticion(sesion_id, num_repeticion, tiempo_bajo_tension, angulo_principal_max,
+def guardar_repeticion(serie_id, num_repeticion, tiempo_bajo_tension, angulo_principal_max,
                        inclinacion_postural_max, tuvo_alerta, motivo_alerta,
                        desviacion_articular_max=None):
     return ejecutar("""
-        INSERT INTO repeticiones (sesion_id, num_repeticion, tiempo_bajo_tension,
+        INSERT INTO repeticiones (serie_id, num_repeticion, tiempo_bajo_tension,
                                   angulo_principal_max, desviacion_articular_max,
                                   inclinacion_postural_max, tuvo_alerta, motivo_alerta)
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         RETURNING id
-    """, (sesion_id, num_repeticion, tiempo_bajo_tension, angulo_principal_max,
+    """, (serie_id, num_repeticion, tiempo_bajo_tension, angulo_principal_max,
           desviacion_articular_max, inclinacion_postural_max, tuvo_alerta, motivo_alerta))
 
 
@@ -382,7 +528,7 @@ def guardar_repeticion_con_respaldo(datos_rep):
                 print(f"[BD] Sin conexión, {len(_pendientes)} repetición(es) en espera: {e}")
                 break
             except psycopg2.Error as e:
-                # Dato inválido (ej. la sesión ya no existe): se descarta para no bloquear la cola
+                # Dato inválido (ej. la serie ya no existe): se descarta para no bloquear la cola
                 print(f"[BD] Repetición descartada por error de datos: {e}")
             _pendientes.pop(0)
         return len(_pendientes)
@@ -393,7 +539,7 @@ def guardar_repeticiones_lote(lista_reps):
         return 0
     filas = [
         (
-            r["sesion_id"],
+            r["serie_id"],
             r["num_repeticion"],
             r["tiempo_bajo_tension"],
             r["angulo_principal_max"],
@@ -411,7 +557,7 @@ def guardar_repeticiones_lote(lista_reps):
                 cur,
                 """
                 INSERT INTO repeticiones (
-                    sesion_id, num_repeticion, tiempo_bajo_tension,
+                    serie_id, num_repeticion, tiempo_bajo_tension,
                     angulo_principal_max, desviacion_articular_max,
                     inclinacion_postural_max, tuvo_alerta, motivo_alerta
                 ) VALUES %s
@@ -461,24 +607,24 @@ def obtener_ranking_repeticiones(limite=20):
     """Mejor serie de cada participante contando SOLO las repeticiones sin alerta
     (sin exceso, rango completo y Nodo 2 dentro de lo permitido), de mayor a menor."""
     return consultar("""
-        WITH reps_por_sesion AS (
+        WITH reps_por_serie AS (
             SELECT
-                s.id AS sesion_id,
+                s.id AS serie_id,
                 s.paciente_id,
                 s.fecha_hora,
                 COUNT(r.id) FILTER (WHERE r.tuvo_alerta IS NOT TRUE)::INTEGER AS total_reps
-            FROM sesiones s
-            JOIN repeticiones r ON r.sesion_id = s.id
+            FROM series s
+            JOIN repeticiones r ON r.serie_id = s.id
             GROUP BY s.id, s.paciente_id, s.fecha_hora
         )
         SELECT
             p.id AS paciente_id,
             p.nombre,
             MAX(rs.total_reps) AS max_repeticiones,
-            COUNT(rs.sesion_id)::INTEGER AS total_series,
+            COUNT(rs.serie_id)::INTEGER AS total_series,
             MAX(rs.fecha_hora) AS ultima_sesion
         FROM pacientes p
-        JOIN reps_por_sesion rs ON rs.paciente_id = p.id
+        JOIN reps_por_serie rs ON rs.paciente_id = p.id
         GROUP BY p.id, p.nombre
         HAVING MAX(rs.total_reps) > 0
         ORDER BY max_repeticiones DESC, ultima_sesion DESC

@@ -1221,3 +1221,103 @@ input[type="range"] {
     padding-left: 0.9rem;
     border-left: 1px solid var(--border-color);
 }
+
+/* ============================================================================
+ * Pestaña "2. Sesiones" y sesión activa en "3. Medir"
+ * ============================================================================ */
+.info-sesion {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.75rem;
+    color: var(--text-primary);
+    background-color: var(--emerald-bg);
+    border: 1px solid rgba(78, 228, 104, 0.25);
+    border-radius: var(--radius-sm);
+    padding: 0.4rem 0.6rem;
+}
+
+.info-sesion .btn-link {
+    padding: 0;
+    white-space: nowrap;
+}
+
+.sesiones-grid {
+    display: grid;
+    grid-template-columns: 300px minmax(0, 1fr);
+    gap: 1rem;
+    align-items: start;
+}
+
+@media (max-width: 992px) {
+    .sesiones-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+.nueva-sesion textarea {
+    resize: vertical;
+    font-family: inherit;
+}
+
+.lista-sesiones {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+}
+
+.sesion-item {
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    background-color: var(--bg-elevated);
+    padding: 0.85rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+}
+
+.sesion-abierta {
+    border-color: rgba(78, 228, 104, 0.45);
+}
+
+.sesion-cabecera {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.sesion-titulo {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.95rem;
+    margin-bottom: 0.15rem;
+}
+
+.sesion-notas {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    font-style: italic;
+    border-left: 2px solid var(--border-color);
+    padding-left: 0.6rem;
+}
+
+.tabla-series th,
+.tabla-series td {
+    padding: 0.45rem 0.6rem;
+    font-size: 0.78rem;
+}
+
+/* Con 6 pestañas el encabezado no cabe en una línea en notebooks: se oculta el subtítulo */
+@media (max-width: 1450px) {
+    .brand-subtitle {
+        display: none;
+    }
+
+    .nav-tab {
+        padding: 0.45rem 0.7rem;
+    }
+}
